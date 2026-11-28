@@ -112,7 +112,8 @@ object YouTubeParser {
             signatureParameter: String,
             encryptedSignature: String
         ) -> String?,
-        transformThrottlingUrl: suspend (url: String) -> String?
+        transformThrottlingUrl: suspend (url: String) -> String?,
+        contentPlaybackNonce: String? = null
     ): Result<ResolvedMedia> {
         return parsePlayerResponseWithTransform(
             htmlOrJson,
@@ -131,7 +132,8 @@ object YouTubeParser {
                         ?.takeIf(String::isNotBlank) ?: return@transform null
                 }
                 resolvedUrl
-            }
+            },
+            contentPlaybackNonce
         )
     }
 
@@ -142,7 +144,8 @@ object YouTubeParser {
     suspend fun parsePlayerResponseWithTransform(
         htmlOrJson: String,
         sourceUrl: String,
-        transformUrl: suspend (url: String, signatureParameter: String?, encryptedSignature: String?) -> String?
+        transformUrl: suspend (url: String, signatureParameter: String?, encryptedSignature: String?) -> String?,
+        contentPlaybackNonce: String? = null
     ): Result<ResolvedMedia> {
         return try {
             val rootElement = extractJsonPayload(htmlOrJson)
@@ -197,6 +200,9 @@ object YouTubeParser {
                                 ?: throw IllegalArgumentException("Player transform returned an empty stream URL")
                         }
 
+                        if (!contentPlaybackNonce.isNullOrBlank()) {
+                            candidateUrl = appendQueryParameter(candidateUrl, "cpn", contentPlaybackNonce)
+                        }
                         parseFormat(format, isAdaptive, candidateUrl)?.let(streams::add)
                     } catch (cancelled: kotlinx.coroutines.CancellationException) {
                         throw cancelled
@@ -438,6 +444,12 @@ object YouTubeParser {
     private fun appendSignature(url: String, parameter: String, signature: String): String {
         val separator = if ('?' in url) '&' else '?'
         return url + separator + parameter + "=" + encodeQueryComponent(signature)
+    }
+
+    private fun appendQueryParameter(url: String, parameter: String, value: String): String {
+        if (Regex("[?&]${Regex.escape(parameter)}=").containsMatchIn(url)) return url
+        val separator = if ('?' in url) '&' else '?'
+        return url + separator + parameter + "=" + encodeQueryComponent(value)
     }
 
     /**
