@@ -21,10 +21,13 @@ internal data class YouTubePlayerScript(
 internal object YouTubePlayerScriptParser {
     private val playerIdRegex = Regex("""player/([A-Za-z0-9_-]{6,})/""")
     private val timestampRegex = Regex("""signatureTimestamp\s*[:=]\s*(\d+)""")
+    // YouTube changes minified function arity and syntax between player builds.
+    // Discover named declarations, function expressions and block arrow functions.
     private val transformFunctionRegex = Regex(
-        """(?:var\s+|let\s+|const\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*function\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*,\s*[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*[^,]+,\s*[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*[^)]*\)\s*\{"""
+        """(?:function\\s+([A-Za-z_$][A-Za-z0-9_$]*)\\s*\\([^)]*\\)\\s*\\{|(?:var\\s+|let\\s+|const\\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\\s*=\\s*(?:async\\s*)?function\\s*\\([^)]*\\)\\s*\\{|(?:var\\s+|let\\s+|const\\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\\s*=\\s*(?:async\\s*)?\\([^)]*\\)\\s*=>\\s*\\{)"""
     )
-    private val markerRegex = Regex("""\.set\s*\(\s*["']alr["']\s*,\s*["']yes["']\s*\)""")
+    private val markerRegex = Regex("""\\.set\\s*\\(\\s*["']alr["']\\s*,\\s*["']yes["']\\s*\\)""")
+    private val urlTransformRegex = Regex("""(?:new\\s+URL\\s*\\(|\\.searchParams\\.set\\s*\\()""")
     private val wrapperEndRegex = Regex("""\}\s*\)\s*\(\s*_yt_player\s*\)\s*;?""")
 
     fun extractPlayerId(iframeApi: String): String? {
@@ -51,8 +54,13 @@ internal object YouTubePlayerScriptParser {
         for (candidate in transformFunctionRegex.findAll(playerScript)) {
             val openingBrace = candidate.range.last
             val body = extractBalancedBlock(playerScript, openingBrace) ?: continue
-            if (body.contains("new URL") && markerRegex.containsMatchIn(body)) {
-                return candidate.groupValues[1]
+            val name = (1..3).asSequence()
+                .map { candidate.groupValues[it] }
+                .firstOrNull(String::isNotBlank) ?: continue
+            if (urlTransformRegex.containsMatchIn(body) &&
+                (markerRegex.containsMatchIn(body) || body.contains("searchParams"))
+            ) {
+                return name
             }
         }
         return null
