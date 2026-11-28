@@ -59,7 +59,7 @@ internal object YouTubePlayerScriptParser {
     fun playerScriptUrls(playerId: String): List<String> {
         require(playerId.matches(Regex("[A-Za-z0-9_-]{6,}"))) { "Invalid YouTube player id" }
         // NewPipe's primary IFrame route resolves the player hash to this exact base.js path.
-        listOf("https://www.youtube.com/s/player/$playerId/player_ias.vflset/en_GB/base.js")
+        return listOf("https://www.youtube.com/s/player/$playerId/player_ias.vflset/en_GB/base.js")
     }
 
     /**
