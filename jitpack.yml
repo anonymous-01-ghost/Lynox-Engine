@@ -1,0 +1,7 @@
+jdk:
+  - openjdk17
+
+# Publish the KMP metadata and Android variant only. iOS XCFrameworks
+# continue to be built by the macOS GitHub Actions workflow.
+install:
+  - ./gradlew :lynox-engine:publishKotlinMultiplatformPublicationToMavenLocal :lynox-engine:publishAndroidPublicationToMavenLocal
