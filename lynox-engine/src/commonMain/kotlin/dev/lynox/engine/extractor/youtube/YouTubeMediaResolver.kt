@@ -31,6 +31,12 @@ class YouTubeMediaResolver(
         "Content-Type" to "application/json"
     )
 
+    private val playerScriptHeaders = mapOf(
+        "User-Agent" to YOUTUBE_STREAM_USER_AGENT,
+        "Accept" to "*/*",
+        "Accept-Language" to "en-US,en;q=0.9"
+    )
+
     private var cachedPlayerScript: YouTubePlayerScript? = null
     private val cachedThrottlingParameters = mutableMapOf<String, String>()
 
@@ -216,13 +222,13 @@ class YouTubeMediaResolver(
     private fun jsonEscape(value: String): String = buildString(value.length) {
         value.forEach { char ->
             when (char) {
-                '"' -> append("\\\\\"")
-                '\\\\' -> append("\\\\\\\\")
-                '\\n' -> append("\\\\n")
-                '\\r' -> append("\\\\r")
-                '\\t' -> append("\\\\t")
+                '"' -> append("\\\"")
+                '\\' -> append("\\\\")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
                 else -> if (char.code < 0x20) {
-                    append("\\\\u")
+                    append("\\u")
                     append(char.code.toString(16).padStart(4, '0'))
                 } else append(char)
             }
@@ -253,7 +259,7 @@ class YouTubeMediaResolver(
                     url = "https://www.youtube.com/iframe_api",
                     maxResponseChars = maxResponseChars,
                     timeoutMillis = timeoutMillis,
-                    headers = playerHeaders
+                    headers = playerScriptHeaders
                 )
             )
             lastStatus = iframeResponse.statusCode
@@ -284,7 +290,7 @@ class YouTubeMediaResolver(
                     url = "https://www.youtube.com/embed/$videoId",
                     maxResponseChars = maxResponseChars,
                     timeoutMillis = timeoutMillis,
-                    headers = playerHeaders
+                    headers = playerScriptHeaders
                 )
             )
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -328,7 +334,7 @@ class YouTubeMediaResolver(
                     url = playerUrl,
                     maxResponseChars = maxResponseChars,
                     timeoutMillis = timeoutMillis,
-                    headers = playerHeaders
+                    headers = playerScriptHeaders
                 )
             )
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
