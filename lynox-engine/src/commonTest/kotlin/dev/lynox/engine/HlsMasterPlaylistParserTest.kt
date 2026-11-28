@@ -180,7 +180,7 @@ video.m3u8
             "https://bad..host/master.m3u8"
         ).forEach { url ->
             val result = assertIs<EngineResult.Failure>(
-                parser.parse(url, "#EXTM3U\\n#EXT-X-STREAM-INF:BANDWIDTH=1000\\nvariant.m3u8")
+                parser.parse(url, "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nvariant.m3u8")
             )
             assertIs<EngineError.InvalidRequest>(result.error)
         }
@@ -191,7 +191,7 @@ video.m3u8
         val result = assertIs<EngineResult.Failure>(
             parser.parse(
                 "https://cdn.example.test/master.m3u8",
-                "#EXTM3U\\n#EXT-X-STREAM-INF:BANDWIDTH=1000\\nhttps://user@evil.test/variant.m3u8"
+                "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nhttps://user@evil.test/variant.m3u8"
             )
         )
         assertIs<EngineError.InvalidRequest>(result.error)
