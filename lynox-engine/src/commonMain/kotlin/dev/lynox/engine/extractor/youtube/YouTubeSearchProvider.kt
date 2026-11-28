@@ -15,6 +15,12 @@ class YouTubeSearchProvider(
     private val timeoutMillis: Long = 15_000L
 ) : SearchProvider {
 
+    private val defaultHeaders = mapOf(
+        "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+        "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
+        "Accept-Language" to "en-US,en;q=0.9"
+    )
+
     override suspend fun search(request: SearchRequest): EngineResult<SearchPage<MediaItem>> {
         val query = request.query.trim()
         if (query.isBlank()) {
@@ -29,7 +35,8 @@ class YouTubeSearchProvider(
                 ManifestHttpRequest(
                     url = searchUrl,
                     maxResponseChars = maxResponseChars,
-                    timeoutMillis = timeoutMillis
+                    timeoutMillis = timeoutMillis,
+                    headers = defaultHeaders
                 )
             )
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -44,14 +51,12 @@ class YouTubeSearchProvider(
             )
         }
 
-        // Parse search results from ytInitialData or HTML
         val items = parseSearchResults(response.body)
         return EngineResult.Success(SearchPage(items = items, nextPageToken = null))
     }
 
     private fun parseSearchResults(html: String): List<MediaItem> {
         val items = mutableListOf<MediaItem>()
-        // Simple robust regex / parsing for videoId in search results
         val videoIdRegex = """"videoId"\s*:\s*"([a-zA-Z0-9_-]{11})"""".toRegex()
         val titleRegex = """"title"\s*:\s*\{\s*"runs"\s*:\s*\[\s*\{\s*"text"\s*:\s*"([^"]+)"""".toRegex()
 

@@ -26,6 +26,9 @@ class AndroidManifestHttpClient : ManifestHttpClient {
                     readTimeout = request.timeoutMillis.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
                     instanceFollowRedirects = true
                     setRequestProperty("Accept", "application/vnd.apple.mpegurl, audio/mpegurl, text/plain")
+                    request.headers.forEach { (key, value) ->
+                        setRequestProperty(key, value)
+                    }
                 }
                 val status = connection.responseCode
                 val stream = if (status in 200..299) connection.inputStream else connection.errorStream

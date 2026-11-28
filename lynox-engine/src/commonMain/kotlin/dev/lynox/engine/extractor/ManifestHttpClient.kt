@@ -17,7 +17,8 @@ interface ManifestHttpClient {
 data class ManifestHttpRequest(
     val url: String,
     val maxResponseChars: Int,
-    val timeoutMillis: Long
+    val timeoutMillis: Long,
+    val headers: Map<String, String> = emptyMap()
 )
 
 data class ManifestHttpResponse(

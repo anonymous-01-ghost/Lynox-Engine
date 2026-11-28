@@ -41,6 +41,9 @@ class IosManifestHttpClient : ManifestHttpClient {
                 "application/vnd.apple.mpegurl, audio/mpegurl, text/plain",
                 forHTTPHeaderField = "Accept"
             )
+            request.headers.forEach { (key, value) ->
+                setValue(value, forHTTPHeaderField = key)
+            }
         }
         val maxBytes = request.maxResponseChars.toLong() * 4L
 
@@ -85,16 +88,16 @@ private class ManifestResponseDelegate(
         }
         // Latin-1 maps each input byte to one Unicode code point, allowing
         // chunks to be joined without corrupting UTF-8 sequences split at boundaries.
-        val chunk = NSString.create(
+        val search = NSString.create(
             data = didReceiveData,
             encoding = NSISOLatin1StringEncoding
         ) as? String
-        if (chunk == null) {
+        if (search == null) {
             responseTooLarge = true
             dataTask.cancel()
             return
         }
-        receivedChunks += chunk
+        receivedChunks += search
         receivedByteCount = nextSize
     }
 
