@@ -320,7 +320,9 @@ object YouTubeParser {
             value.encodeToByteArray().forEach { byte ->
                 val unsigned = byte.toInt() and 0xFF
                 val char = unsigned.toChar()
-                if (char.isLetterOrDigit() || char in "-._~") {
+                if (unsigned in 0x41..0x5A || unsigned in 0x61..0x7A ||
+                    unsigned in 0x30..0x39 || char in "-._~"
+                ) {
                     append(char)
                 } else {
                     append('%')
