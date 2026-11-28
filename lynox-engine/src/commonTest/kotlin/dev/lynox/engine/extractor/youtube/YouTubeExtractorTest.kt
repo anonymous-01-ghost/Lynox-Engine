@@ -101,8 +101,20 @@ class YouTubeExtractorTest {
                 return ManifestHttpResponse(
                     statusCode = 200,
                     body = """
-                        "videoId": "dQw4w9WgXcQ"
-                        "title": { "runs": [{ "text": "Never Gonna Give You Up" }] }
+                        {
+                          "contents": {
+                            "videoRenderer": {
+                              "videoId": "dQw4w9WgXcQ",
+                              "title": { "runs": [{ "text": "Never Gonna Give You Up" }] },
+                              "ownerText": { "runs": [{ "text": "Rick Astley" }] },
+                              "lengthText": { "simpleText": "3:33" },
+                              "thumbnail": { "thumbnails": [
+                                { "url": "https://img.example/low.jpg" },
+                                { "url": "https://img.example/high.jpg" }
+                              ]}
+                            }
+                          }
+                        }
                     """.trimIndent()
                 )
             }
@@ -111,7 +123,11 @@ class YouTubeExtractorTest {
         val searchProvider = YouTubeSearchProvider(mockClient)
         val result = searchProvider.search(SearchRequest(query = "Rick Astley"))
         assertTrue(result is EngineResult.Success)
-        assertTrue(result.value.items.isNotEmpty())
+        assertEquals(1, result.value.items.size)
         assertEquals("dQw4w9WgXcQ", result.value.items[0].id)
+        assertEquals("Never Gonna Give You Up", result.value.items[0].title)
+        assertEquals("Rick Astley", result.value.items[0].channelTitle)
+        assertEquals(213L, result.value.items[0].durationSeconds)
+        assertEquals("https://img.example/high.jpg", result.value.items[0].thumbnailUrl)
     }
 }
