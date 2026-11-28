@@ -71,7 +71,7 @@ class HlsManifestResolverTest {
             "https://user@media.example.test/master.m3u8",
             "https://media.example.test:70000/master.m3u8",
             "https://bad..host/master.m3u8",
-            "https://media.example.test\\\\evil/master.m3u8"
+            "https://media.example.test\\evil/master.m3u8"
         )
         invalidUrls.forEach { url ->
             var called = false
