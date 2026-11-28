@@ -214,14 +214,18 @@ class YouTubeExtractorTest {
 
     @Test
     fun playerScriptInvocationEscapesJsonAndJavaScriptStrings() {
-        val invocation = YouTubePlayerScriptParser.invocation(
+        val signatureInvocation = YouTubePlayerScriptParser.signatureInvocation(
             url = "https://example.com/audio?a=1&b=two\\value",
             signatureParameter = "sig",
             encryptedSignature = "quoted\"signature"
         )
-        assertTrue(invocation.contains("\\\\value"))
-        assertTrue(invocation.contains("quoted"))
-        assertTrue(invocation.startsWith("JSON.stringify(window.__lynoxTransform("))
+        val throttlingInvocation = YouTubePlayerScriptParser.throttlingInvocation(
+            "https://example.com/audio?n=encoded"
+        )
+        assertTrue(signatureInvocation.contains("\\\\value"))
+        assertTrue(signatureInvocation.contains("quoted"))
+        assertTrue(signatureInvocation.startsWith("JSON.stringify(window.__lynoxTransformSignature("))
+        assertTrue(throttlingInvocation.startsWith("JSON.stringify(window.__lynoxTransformThrottling("))
     }
 
     @Test
@@ -255,6 +259,47 @@ class YouTubeExtractorTest {
         assertEquals("encrypted-signature", seen.single().third)
         assertEquals(
             "https://example.com/audio.m4a?foo=1&n=decoded&sig=decoded-signature",
+            result.getOrThrow().streams.single().url
+        )
+    }
+
+    @Test
+    fun parserResolvesSignatureAndThrottlingInSeparateSteps() = runTest {
+        val response = """
+            {
+              "videoDetails": {"title": "Independent transforms"},
+              "streamingData": {
+                "adaptiveFormats": [{
+                  "signatureCipher": "url=https%3A%2F%2Fexample.com%2Faudio.m4a%3Fn%3Dencrypted-n&sp=sig&s=encrypted-s",
+                  "mimeType": "audio/mp4",
+                  "bitrate": 128000
+                }]
+              }
+            }
+        """.trimIndent()
+
+        val operations = mutableListOf<String>()
+        val result = YouTubeParser.parsePlayerResponseWithTransforms(
+            response,
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            transformSignatureUrl = { url, parameter, encrypted ->
+                operations += "signature"
+                assertTrue(url.contains("n=encrypted-n"))
+                assertEquals("sig", parameter)
+                assertEquals("encrypted-s", encrypted)
+                url + "&sig=decrypted-s"
+            },
+            transformThrottlingUrl = { url ->
+                operations += "throttling"
+                assertTrue(url.contains("sig=decrypted-s"))
+                url.replace("n=encrypted-n", "n=decrypted-n")
+            }
+        )
+
+        assertTrue(result.isSuccess)
+        assertEquals(listOf("signature", "throttling"), operations)
+        assertEquals(
+            "https://example.com/audio.m4a?n=decrypted-n&sig=decrypted-s",
             result.getOrThrow().streams.single().url
         )
     }
@@ -363,11 +408,21 @@ class YouTubeExtractorTest {
                 }
             }
         }
+        val executedExpressions = mutableListOf<String>()
         val executor = object : YouTubePlayerScriptExecutor {
             override suspend fun execute(playerScript: String, expression: String): String {
-                assertTrue(playerScript.contains("window.__lynoxTransform"))
-                assertTrue(expression.contains("encrypted-signature"))
-                return """{"url":"https://example.com/audio.m4a?n=decoded&sig=decoded-signature"}"""
+                assertTrue(playerScript.contains("window.__lynoxTransformSignature"))
+                assertTrue(playerScript.contains("window.__lynoxTransformThrottling"))
+                executedExpressions += expression
+                return when {
+                    expression.contains("__lynoxTransformSignature") -> {
+                        assertTrue(expression.contains("encrypted-signature"))
+                        "https://example.com/audio.m4a?n=obfuscated&sig=decoded-signature"
+                    }
+                    expression.contains("__lynoxTransformThrottling") ->
+                        "https://example.com/audio.m4a?n=decoded&sig=decoded-signature"
+                    else -> error("Unexpected player transform invocation: $expression")
+                }
             }
         }
 
@@ -382,6 +437,9 @@ class YouTubeExtractorTest {
             "https://example.com/audio.m4a?n=decoded&sig=decoded-signature",
             result.value.streams.single().url
         )
+        assertEquals(2, executedExpressions.size)
+        assertTrue(executedExpressions[0].contains("__lynoxTransformSignature"))
+        assertTrue(executedExpressions[1].contains("__lynoxTransformThrottling"))
         val playerRequest = requests.single { it.url == "https://www.youtube.com/youtubei/v1/player" }
         assertTrue(playerRequest.body.orEmpty().contains("2.20261128.01.00"))
         assertTrue(playerRequest.body.orEmpty().contains("987654"))
