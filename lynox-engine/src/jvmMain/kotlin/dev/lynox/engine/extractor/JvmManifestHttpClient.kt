@@ -16,13 +16,22 @@ class JvmManifestHttpClient : ManifestHttpClient {
             var connection: HttpURLConnection? = null
             try {
                 connection = (URL(request.url).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
+                    requestMethod = request.method.uppercase()
                     connectTimeout = request.timeoutMillis.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
                     readTimeout = request.timeoutMillis.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
                     instanceFollowRedirects = true
-                    setRequestProperty("Accept", "application/vnd.apple.mpegurl, audio/mpegurl, text/plain")
+                    setRequestProperty("Accept", "application/json, text/plain, */*")
                     request.headers.forEach { (key, value) ->
                         setRequestProperty(key, value)
+                    }
+                    if (request.method.equals("POST", ignoreCase = true) && request.body != null) {
+                        doOutput = true
+                        if (getRequestProperty("Content-Type") == null) {
+                            setRequestProperty("Content-Type", "application/json")
+                        }
+                        outputStream.use { os ->
+                            os.write(request.body.toByteArray(Charsets.UTF_8))
+                        }
                     }
                 }
                 val status = connection.responseCode

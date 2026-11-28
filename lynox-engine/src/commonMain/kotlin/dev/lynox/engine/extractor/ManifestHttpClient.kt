@@ -4,7 +4,7 @@ import dev.lynox.engine.model.EngineError
 import dev.lynox.engine.model.EngineResult
 
 /**
- * Minimal transport contract for retrieving text manifests.
+ * Minimal transport contract for retrieving text manifests and API responses.
  *
  * Platform applications provide the actual HTTP implementation (for example,
  * URLSession, HttpURLConnection, or an application-owned client). The engine
@@ -18,7 +18,9 @@ data class ManifestHttpRequest(
     val url: String,
     val maxResponseChars: Int,
     val timeoutMillis: Long,
-    val headers: Map<String, String> = emptyMap()
+    val headers: Map<String, String> = emptyMap(),
+    val method: String = "GET",
+    val body: String? = null
 )
 
 data class ManifestHttpResponse(
