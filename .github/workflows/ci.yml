@@ -30,8 +30,8 @@ jobs:
         run: chmod +x gradlew
       - name: Run JVM tests
         run: ./gradlew :lynox-engine:jvmTest
-      - name: Compile Android
-        run: ./gradlew :lynox-engine:compileDebugKotlinAndroid
+      - name: Assemble Android library
+        run: ./gradlew :lynox-engine:assemble
       - name: Compile desktop JVM
         run: ./gradlew :lynox-engine:compileKotlinJvm
       - name: Validate Maven publications
