@@ -117,7 +117,7 @@ internal object YouTubePlayerScriptParser {
             val match = pattern.find(playerScript) ?: continue
             val name = match.groups.get(1)?.value.orEmpty()
             if (!name.matches(Regex("[A-Za-z_$][A-Za-z0-9_$]*"))) continue
-            val capturedPrefix = match.groups.get(2)?.value.orEmpty()
+            val capturedPrefix = if (match.groups.size > 2) match.groups.get(2)?.value.orEmpty() else ""
             // Only call-site captures such as "2," are extra arguments. A
             // formal parameter list from the legacy marker pattern is not one.
             val prefix = capturedPrefix.takeIf { it.matches(Regex("\\d+,")) }.orEmpty()
