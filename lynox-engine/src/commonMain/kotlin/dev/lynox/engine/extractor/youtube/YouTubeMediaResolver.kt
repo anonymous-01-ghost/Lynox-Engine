@@ -25,6 +25,7 @@ class YouTubeMediaResolver(
     )
     private val playerHeaders = defaultHeaders - "Content-Type"
     private var cachedPlayerScript: YouTubePlayerScript? = null
+    private var cachedClientVersion: String? = null
 
     override suspend fun resolve(sourceUrl: String): EngineResult<ResolvedMedia> {
         val videoId = YouTubeParser.extractVideoId(sourceUrl)
@@ -47,7 +48,23 @@ class YouTubeMediaResolver(
             null
         }
 
-        val requestBody = buildPlayerRequestBody(videoId, script?.signatureTimestamp)
+        val clientVersion = if (script != null) {
+            try {
+                loadClientVersion()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                return EngineResult.Failure(
+                    EngineError.ProviderFailure(
+                        "CLIENT_CONFIG_ERROR",
+                        error.message ?: "Could not load YouTube's current client version"
+                    )
+                )
+            }
+        } else {
+            DEFAULT_CLIENT_VERSION
+        }
+        val requestBody = buildPlayerRequestBody(videoId, script?.signatureTimestamp, clientVersion)
         val response = try {
             httpClient.get(
                 ManifestHttpRequest(
@@ -98,6 +115,30 @@ class YouTubeMediaResolver(
                 )
             }
         )
+    }
+
+    private suspend fun loadClientVersion(): String {
+        cachedClientVersion?.let { return it }
+
+        val response = httpClient.get(
+            ManifestHttpRequest(
+                url = "https://www.youtube.com/",
+                maxResponseChars = maxResponseChars,
+                timeoutMillis = timeoutMillis,
+                headers = playerHeaders
+            )
+        )
+        if (response.statusCode !in 200..299) {
+            throw IllegalStateException("YouTube home page returned HTTP " + response.statusCode)
+        }
+
+        val version = Regex(
+            """INNERTUBE_CLIENT_VERSION["']?\s*:\s*["']([^"']+)["']"""
+        ).find(response.body)?.groupValues?.get(1)
+            ?: throw IllegalStateException("YouTube did not expose INNERTUBE_CLIENT_VERSION")
+
+        cachedClientVersion = version
+        return version
     }
 
     private suspend fun loadPlayerScript(): YouTubePlayerScript {
@@ -153,7 +194,11 @@ class YouTubeMediaResolver(
         )
     }
 
-    private fun buildPlayerRequestBody(videoId: String, signatureTimestamp: Long?): String {
+    private fun buildPlayerRequestBody(
+        videoId: String,
+        signatureTimestamp: Long?,
+        clientVersion: String
+    ): String {
         val playbackContext = signatureTimestamp?.let {
             """,
                 "playbackContext": {
@@ -168,7 +213,7 @@ class YouTubeMediaResolver(
                 "context": {
                     "client": {
                         "clientName": "WEB",
-                        "clientVersion": "2.20240101.01.00",
+                        "clientVersion": "$clientVersion",
                         "hl": "en",
                         "gl": "US"
                     }
@@ -176,5 +221,9 @@ class YouTubeMediaResolver(
                 "videoId": "$videoId"$playbackContext
             }
         """.trimIndent()
+    }
+
+    private companion object {
+        const val DEFAULT_CLIENT_VERSION = "2.20240101.01.00"
     }
 }
