@@ -23,11 +23,13 @@ internal object YouTubePlayerScriptParser {
     private val timestampRegex = Regex("""signatureTimestamp\s*[:=]\s*(\d+)""")
     // YouTube changes minified function arity and syntax between player builds.
     // Discover named declarations, function expressions and block arrow functions.
+    // YouTube changes minified function arity and syntax between player builds.
+    // Discover named declarations, function expressions and block arrow functions.
     private val transformFunctionRegex = Regex(
-        """(?:function\\s+([A-Za-z_$][A-Za-z0-9_$]*)\\s*\\([^)]*\\)\\s*\\{|(?:var\\s+|let\\s+|const\\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\\s*=\\s*(?:async\\s*)?function\\s*\\([^)]*\\)\\s*\\{|(?:var\\s+|let\\s+|const\\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\\s*=\\s*(?:async\\s*)?\\([^)]*\\)\\s*=>\\s*\\{)"""
+        """(?:function\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\([^)]*\)\s*\{|(?:var\s+|let\s+|const\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s*)?function\s*\([^)]*\)\s*\{|(?:var\s+|let\s+|const\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s*)?\([^)]*\)\s*=>\s*\{)"""
     )
-    private val markerRegex = Regex("""\\.set\\s*\\(\\s*["']alr["']\\s*,\\s*["']yes["']\\s*\\)""")
-    private val urlTransformRegex = Regex("""(?:new\\s+URL\\s*\\(|\\.searchParams\\.set\\s*\\()""")
+    private val markerRegex = Regex("""\.set\s*\(\s*["']alr["']\s*,\s*["']yes["']\s*\)""")
+    private val urlTransformRegex = Regex("""(?:new\s+URL\s*\(|\.searchParams\.set\s*\()""")
     private val wrapperEndRegex = Regex("""\}\s*\)\s*\(\s*_yt_player\s*\)\s*;?""")
 
     fun extractPlayerId(iframeApi: String): String? {
