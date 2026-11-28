@@ -168,7 +168,7 @@ class YouTubeExtractorTest {
         assertEquals("transform", YouTubePlayerScriptParser.transformFunctionName(playerScript))
         val bridged = YouTubePlayerScriptParser.addTransformBridge(playerScript, "transform")
         assertTrue(bridged.contains("window.__lynoxTransform"))
-        assertTrue(bridged.contains('signatureParameter || "s"'))
+        assertTrue(bridged.contains("signatureParameter || \"s\""))
         assertTrue(bridged.contains("playerUrl[method]();"))
         assertTrue(bridged.contains("return;"))
         assertTrue(bridged.indexOf("window.__lynoxTransform") < bridged.indexOf("})(_yt_player)"))
