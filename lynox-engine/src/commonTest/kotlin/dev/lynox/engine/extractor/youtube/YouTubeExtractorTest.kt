@@ -58,6 +58,10 @@ class YouTubeExtractorTest {
         assertEquals(212L, resolved.durationSeconds)
         assertEquals(2, resolved.streams.size)
         assertEquals("audio/mp4", resolved.streams[1].mimeType)
+        assertEquals(
+            "https://www.youtube.com/",
+            resolved.streams[1].httpHeaders["Referer"]
+        )
     }
 
     @Test
