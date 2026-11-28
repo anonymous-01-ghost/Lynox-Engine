@@ -255,21 +255,79 @@ object YouTubeParser {
         )
     }
 
+    /**
+     * Parses YouTube's form-encoded signatureCipher. A plain URL is only
+     * playable when YouTube supplied an already-computed signature (sig or
+     * signature). The encrypted "s" value must never be mistaken for a valid
+     * signature; it requires the player-script transform and is rejected here.
+     */
     private fun extractUrlFromCipher(cipher: String): String? {
-        val urlParam = cipher.split('&').firstOrNull { it.startsWith("url=") } ?: return null
-        val encodedUrl = urlParam.substringAfter("url=")
-        return urlDecode(encodedUrl)
+        val fields = cipher.split('&').mapNotNull { part ->
+            val separator = part.indexOf('=')
+            if (separator <= 0) null
+            else urlDecode(part.substring(0, separator)) to part.substring(separator + 1)
+        }.toMap()
+
+        val encodedUrl = fields["url"] ?: return null
+        val url = urlDecode(encodedUrl)
+        if (!url.startsWith("https://", ignoreCase = true) &&
+            !url.startsWith("http://", ignoreCase = true)
+        ) return null
+
+        // An encrypted signature is not interchangeable with a precomputed one.
+        if (!fields["s"].isNullOrBlank()) return null
+
+        val signature = fields["sig"] ?: fields["signature"] ?: return null
+        if (signature.isBlank()) return null
+        val parameterName = fields["sp"]?.let(::urlDecode)?.takeIf {
+            it.matches(Regex("[A-Za-z0-9_]+"))
+        } ?: "signature"
+
+        val separator = if ('?' in url) '&' else '?'
+        return "$url$separator$parameterName=${encodeQueryComponent(urlDecode(signature))}"
     }
 
+    /** Decodes application/x-www-form-urlencoded data without JVM-only APIs. */
     private fun urlDecode(value: String): String {
-        return value
-            .replace("%3A", ":")
-            .replace("%2F", "/")
-            .replace("%3F", "?")
-            .replace("%26", "&")
-            .replace("%3D", "=")
-            .replace("%26amp%3B", "&")
-            .replace("%25", "%")
-            .replace("+", " ")
+        val output = StringBuilder(value.length)
+        var index = 0
+        while (index < value.length) {
+            val char = value[index]
+            if (char == '+' ) {
+                output.append(' ')
+                index++
+            } else if (char == '%' && index + 2 < value.length) {
+                val high = value[index + 1].digitToIntOrNull(16)
+                val low = value[index + 2].digitToIntOrNull(16)
+                if (high != null && low != null) {
+                    output.append((high * 16 + low).toChar())
+                    index += 3
+                } else {
+                    output.append(char)
+                    index++
+                }
+            } else {
+                output.append(char)
+                index++
+            }
+        }
+        return output.toString()
+    }
+
+    private fun encodeQueryComponent(value: String): String {
+        val hex = "0123456789ABCDEF"
+        return buildString(value.length) {
+            value.encodeToByteArray().forEach { byte ->
+                val unsigned = byte.toInt() and 0xFF
+                val char = unsigned.toChar()
+                if (char.isLetterOrDigit() || char in "-._~") {
+                    append(char)
+                } else {
+                    append('%')
+                    append(hex[unsigned ushr 4])
+                    append(hex[unsigned and 0x0F])
+                }
+            }
+        }
     }
 }
