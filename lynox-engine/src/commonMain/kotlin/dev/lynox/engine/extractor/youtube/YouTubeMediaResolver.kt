@@ -228,14 +228,21 @@ class YouTubeMediaResolver(
         playerUrl: String,
         playerId: String
     ): Pair<YouTubePlayerScript?, Int> {
-        val response = httpClient.get(
-            ManifestHttpRequest(
-                url = playerUrl,
-                maxResponseChars = maxResponseChars,
-                timeoutMillis = timeoutMillis,
-                headers = playerHeaders
+        val response = try {
+            httpClient.get(
+                ManifestHttpRequest(
+                    url = playerUrl,
+                    maxResponseChars = maxResponseChars,
+                    timeoutMillis = timeoutMillis,
+                    headers = playerHeaders
+                )
             )
-        )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // A stale IFrame player path must not prevent the embed-page fallback.
+            return null to 0
+        }
         if (response.statusCode !in 200..299) return null to response.statusCode
 
         return try {
