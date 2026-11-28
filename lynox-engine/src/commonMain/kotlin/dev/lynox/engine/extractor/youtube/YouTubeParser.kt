@@ -77,11 +77,22 @@ object YouTubeParser {
                 throw IllegalArgumentException("No playable media streams found for YouTube video")
             }
 
+            // Extract expiry from streams if available (e.g., expire= parameter)
+            var expiresAt: Long? = null
+            for (stream in formatsList) {
+                val expireMatch = "expire=([0-9]+)".toRegex().find(stream.url)
+                if (expireMatch != null) {
+                    expiresAt = expireMatch.groupValues[1].toLongOrNull()
+                    break
+                }
+            }
+
             ResolvedMedia(
                 sourceUrl = sourceUrl,
                 title = title,
                 durationSeconds = lengthSeconds,
-                streams = formatsList
+                streams = formatsList,
+                expiresAtEpochSeconds = expiresAt
             )
         }
     }
@@ -124,9 +135,6 @@ object YouTubeParser {
             return json.parseToJsonElement(trimmed)
         }
 
-        // YouTube has used both JavaScript assignments and JSON properties
-        // for the embedded player response. Extract the balanced JSON object
-        // instead of attempting to parse the entire HTML document.
         val markers = listOf(
             "ytInitialPlayerResponse",
             "\"playerResponse\""
@@ -206,7 +214,13 @@ object YouTubeParser {
     }
 
     private fun parseFormat(obj: JsonObject, isAdaptive: Boolean): MediaStream? {
-        val url = obj["url"]?.jsonPrimitive?.content ?: return null
+        val rawUrl = obj["url"]?.jsonPrimitive?.content ?: run {
+            val cipher = obj["signatureCipher"]?.jsonPrimitive?.content
+                ?: obj["cipher"]?.jsonPrimitive?.content
+                ?: return null
+            extractUrlFromCipher(cipher)
+        } ?: return null
+
         val mimeTypeFull = obj["mimeType"]?.jsonPrimitive?.content ?: "video/mp4"
         val mimeType = mimeTypeFull.substringBefore(';').trim()
         val codecs = mimeTypeFull.substringAfter("codecs=", "").trim().removeSurrounding("\"")
@@ -228,7 +242,7 @@ object YouTubeParser {
         }
 
         return MediaStream(
-            url = url,
+            url = rawUrl,
             kind = kind,
             mimeType = mimeType,
             codecs = codecs,
@@ -239,5 +253,23 @@ object YouTubeParser {
             contentLength = contentLength,
             isDefault = false
         )
+    }
+
+    private fun extractUrlFromCipher(cipher: String): String? {
+        val urlParam = cipher.split('&').firstOrNull { it.startsWith("url=") } ?: return null
+        val encodedUrl = urlParam.substringAfter("url=")
+        return urlDecode(encodedUrl)
+    }
+
+    private fun urlDecode(value: String): String {
+        return value
+            .replace("%3A", ":")
+            .replace("%2F", "/")
+            .replace("%3F", "?")
+            .replace("%26", "&")
+            .replace("%3D", "=")
+            .replace("%26amp%3B", "&")
+            .replace("%25", "%")
+            .replace("+", " ")
     }
 }
