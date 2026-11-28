@@ -33,7 +33,7 @@ class YouTubeMediaResolver(
 
         val script = if (playerScriptExecutor != null) {
             try {
-                loadPlayerScript()
+                loadPlayerScript(videoId)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -141,7 +141,7 @@ class YouTubeMediaResolver(
         return version
     }
 
-    private suspend fun loadPlayerScript(): YouTubePlayerScript {
+    private suspend fun loadPlayerScript(videoId: String): YouTubePlayerScript {
         cachedPlayerScript?.let { return it }
 
         var lastStatus = 0
@@ -182,8 +182,7 @@ class YouTubeMediaResolver(
         val embedResponse = try {
             httpClient.get(
                 ManifestHttpRequest(
-                    url = "https://www.youtube.com/embed/" +
-                        YouTubeParser.extractVideoIdFromResolver(sourceUrl = "") ,
+                    url = "https://www.youtube.com/embed/$videoId",
                     maxResponseChars = maxResponseChars,
                     timeoutMillis = timeoutMillis,
                     headers = playerHeaders
