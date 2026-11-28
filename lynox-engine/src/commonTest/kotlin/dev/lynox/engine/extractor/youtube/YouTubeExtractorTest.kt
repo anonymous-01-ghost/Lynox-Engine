@@ -148,7 +148,7 @@ class YouTubeExtractorTest {
 
     @Test
     fun playerScriptParserFindsPlayerVersionAndTransformFunction() {
-        val iframeApi = """var api = "https://www.youtube.com/s/player/abcd1234/player_ias.vflset/en_US/base.js";"""
+        val iframeApi = """var api = "https://www.youtube.com/s/player/abcd1234/player_ias.vflset/en_GB/base.js";"""
         val escapedIframeApi = "var api = \"https:\\/\\/www.youtube.com\\/s\\/player\\/abcd1234\\/player_ias.vflset\\/en_US\\/base.js\";"
         assertEquals("abcd1234", YouTubePlayerScriptParser.extractPlayerId(iframeApi))
         assertEquals("abcd1234", YouTubePlayerScriptParser.extractPlayerId(escapedIframeApi))
@@ -517,7 +517,7 @@ class YouTubeExtractorTest {
                         statusCode = 200,
                         body = """var player = "https://www.youtube.com/s/player/abcd1234/iframe_api.js";"""
                     )
-                    request.url.endsWith("/player_ias.vflset/en_US/base.js") -> ManifestHttpResponse(
+                    request.url.endsWith("/player_ias.vflset/en_GB/base.js") -> ManifestHttpResponse(
                         statusCode = 200,
                         body = """
                             var _yt_player={};(function(g){
@@ -605,8 +605,7 @@ class YouTubeExtractorTest {
                         statusCode = 200,
                         body = """var player = "https://www.youtube.com/s/player/abcd1234/iframe_api.js";"""
                     )
-                    request.url == "https://www.youtube.com/s/player/abcd1234/player_ias.vflset/en_US/base.js" ||
-                        request.url == "https://www.youtube.com/s/player/abcd1234/player_es6.vflset/en_US/base.js" ->
+                    request.url == "https://www.youtube.com/s/player/abcd1234/player_ias.vflset/en_GB/base.js" ->
                         ManifestHttpResponse(
                             statusCode = 200,
                             body = "HTTP 200 but this player build has no recognized transform helper"

@@ -347,8 +347,10 @@ class YouTubeMediaResolver(
 
         return try {
             val throttlingFunctionName = YouTubePlayerScriptParser.transformFunctionName(response.body)
-                ?: return null to response.statusCode
             val signatureFunction = YouTubePlayerScriptParser.signatureFunction(response.body)
+            if (throttlingFunctionName == null && signatureFunction == null) {
+                return null to response.statusCode
+            }
             val timestamp = YouTubePlayerScriptParser.signatureTimestamp(response.body)
             YouTubePlayerScript(
                 playerId = playerId,

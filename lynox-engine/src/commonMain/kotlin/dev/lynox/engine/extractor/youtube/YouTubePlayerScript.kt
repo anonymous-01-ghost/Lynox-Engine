@@ -13,7 +13,7 @@ interface YouTubePlayerScriptExecutor {
 internal data class YouTubePlayerScript(
     val playerId: String,
     val url: String,
-    val signatureTimestamp: Long,
+    val signatureTimestamp: Long?,
     val signatureFunction: YouTubePlayerScriptParser.SignatureFunction?,
     val throttlingFunctionName: String,
     val executableSource: String
@@ -58,10 +58,8 @@ internal object YouTubePlayerScriptParser {
 
     fun playerScriptUrls(playerId: String): List<String> {
         require(playerId.matches(Regex("[A-Za-z0-9_-]{6,}"))) { "Invalid YouTube player id" }
-        return listOf(
-            "https://www.youtube.com/s/player/$playerId/player_ias.vflset/en_US/base.js",
-            "https://www.youtube.com/s/player/$playerId/player_es6.vflset/en_US/base.js"
-        )
+        // NewPipe's primary IFrame route resolves the player hash to this exact base.js path.
+        listOf("https://www.youtube.com/s/player/$playerId/player_ias.vflset/en_GB/base.js")
     }
 
     /**
@@ -97,9 +95,8 @@ internal object YouTubePlayerScriptParser {
         Regex("""/s/player/([A-Za-z0-9_-]{6,})/""")
             .find(scriptUrl)?.groups?.get(1)?.value
 
-    fun signatureTimestamp(playerScript: String): Long =
+    fun signatureTimestamp(playerScript: String): Long? =
         timestampRegex.find(playerScript)?.groups?.get(1)?.value?.toLongOrNull()
-            ?: throw IllegalArgumentException("YouTube player script did not expose signatureTimestamp")
 
     data class SignatureFunction(
         val name: String,
@@ -151,9 +148,18 @@ internal object YouTubePlayerScriptParser {
     }
 
     private fun extractAssignedFunction(source: String, name: String): String? {
-        val declaration = Regex(
-            """(?:var\s+)?${Regex.escape(name)}\s*=\s*function\s*\([^)]*\)\s*\{"""
-        ).find(source) ?: return null
+        val escapedName = Regex.escape(name)
+        // NewPipe extracts the exact function selected by the player call site.
+        // Support function expressions, block-bodied arrows and declarations,
+        // including let/const bindings used by newer minified player builds.
+        val declarationPatterns = listOf(
+            Regex("""(?:var\s+|let\s+|const\s+)?@@NAME@@\s*=\s*(?:async\s*)?function\s*\([^)]*\)\s*\{""".replace("@@NAME@@", escapedName)),
+            Regex("""(?:var\s+|let\s+|const\s+)?@@NAME@@\s*=\s*(?:async\s*)?\([^)]*\)\s*=>\s*\{""".replace("@@NAME@@", escapedName)),
+            Regex("""function\s+@@NAME@@\s*\([^)]*\)\s*\{""".replace("@@NAME@@", escapedName))
+        )
+        val declaration = declarationPatterns
+            .mapNotNull { it.find(source) }
+            .minByOrNull { it.range.first } ?: return null
         val openingBrace = declaration.range.last
         val body = extractBalancedBlock(source, openingBrace) ?: return null
         val endExclusive = openingBrace + body.length
@@ -162,7 +168,7 @@ internal object YouTubePlayerScriptParser {
 
     private fun extractAssignedObject(source: String, name: String): String? {
         val declaration = Regex(
-            """(?:var\s+)?${Regex.escape(name)}\s*=\s*\{"""
+            """(?:var\s+|let\s+|const\s+)?@@NAME@@\s*=\s*\{""".replace("@@NAME@@", Regex.escape(name))
         ).find(source) ?: return null
         val openingBrace = declaration.range.last
         val body = extractBalancedBlock(source, openingBrace) ?: return null
@@ -189,21 +195,18 @@ internal object YouTubePlayerScriptParser {
     fun addTransformBridge(
         playerScript: String,
         signatureFunction: SignatureFunction?,
-        throttlingFunctionName: String
+        throttlingFunctionName: String?
     ): String {
-        require(throttlingFunctionName.matches(Regex("[A-Za-z_$][A-Za-z0-9_$]*"))) {
-            "Invalid player throttling function name"
-        }
+        require(
+            throttlingFunctionName == null ||
+                throttlingFunctionName.matches(Regex("[A-Za-z_$][A-Za-z0-9_$]*"))
+        ) { "Invalid player throttling function name" }
         val closing = wrapperEndRegex.findAll(playerScript).lastOrNull()
             ?: throw IllegalArgumentException("YouTube player script wrapper was not recognized")
-        val signatureDeclarations = signatureFunction?.let {
-            listOf(it.dependenciesSource, it.functionSource).filter(String::isNotBlank).joinToString("\n")
-        }.orEmpty()
         val signatureCallArguments = signatureFunction?.prefix.orEmpty() + "encryptedSignature"
         val signatureBridge = if (signatureFunction != null) """
             window.__lynoxTransformSignature = function(streamUrl, signatureParameter, encryptedSignature) {
                 const decodedValue = ${signatureFunction.name}($signatureCallArguments);
-                // Match the string conversion used by NewPipe's JavaScript interpreter.
                 const decoded = decodedValue == null ? "" : String(decodedValue);
                 if (!decoded) {
                     throw new Error("YouTube signature function returned an empty value");
@@ -217,41 +220,53 @@ internal object YouTubePlayerScriptParser {
                 throw new Error("YouTube signature deobfuscation function was not found");
             };
         """.trimIndent()
-        val bridge = """
-            // Independent signature and throttling transforms, as in NewPipe's player manager.
-            window.__lynoxApplyThrottlingTransform = function(playerUrl) {
-                if (!playerUrl || typeof playerUrl !== "object") {
-                    throw new Error("YouTube throttling helper did not return a URL object");
-                }
-                const prototype = Object.getPrototypeOf(playerUrl);
-                const methods = Object.keys(prototype).concat(Object.getOwnPropertyNames(prototype));
-                const ignored = ["constructor", "clone", "set", "get"];
-                for (let index = 0; index < methods.length; index++) {
-                    const method = methods[index];
-                    if (ignored.indexOf(method) !== -1) continue;
-                    if (typeof playerUrl[method] === "function") {
-                        playerUrl[method]();
-                        return;
+        val throttlingBridge = throttlingFunctionName?.let { helperName ->
+            """
+                window.__lynoxTransformThrottling = function(streamUrl) {
+                    const originalUrl = new URL(streamUrl);
+                    const encryptedN = originalUrl.searchParams.get("n");
+                    if (!encryptedN) return originalUrl.toString();
+                    const playerUrl = ${helperName}("https://www.youtube.com/", "s", undefined);
+                    if (!playerUrl || typeof playerUrl.set !== "function" ||
+                        typeof playerUrl.get !== "function") {
+                        throw new Error("YouTube throttling helper did not return a URL-like object");
                     }
-                }
-                throw new Error("YouTube throttling transform method was not found");
+                    playerUrl.set("n", encryptedN);
+                    const prototype = Object.getPrototypeOf(playerUrl);
+                    const methods = Object.keys(prototype).concat(Object.getOwnPropertyNames(prototype));
+                    const ignored = ["constructor", "clone", "set", "get"];
+                    let invoked = false;
+                    for (let index = 0; index < methods.length; index++) {
+                        const method = methods[index];
+                        if (ignored.indexOf(method) !== -1) continue;
+                        if (typeof playerUrl[method] === "function") {
+                            playerUrl[method]();
+                            invoked = true;
+                            break;
+                        }
+                    }
+                    if (!invoked) {
+                        throw new Error("YouTube throttling transform method was not found");
+                    }
+                    const decodedN = playerUrl.get("n");
+                    if (!decodedN || decodedN === encryptedN) {
+                        throw new Error("YouTube throttling parameter was not transformed");
+                    }
+                    originalUrl.searchParams.set("n", decodedN);
+                    return originalUrl.toString();
+                };
+            """.trimIndent()
+        } ?: """
+            window.__lynoxTransformThrottling = function() {
+                throw new Error("YouTube throttling deobfuscation function was not found");
             };
-            $signatureDeclarations
+        """.trimIndent()
+        val bridge = """
+            // The full player script is already in this IIFE scope. Do not redeclare
+            // extracted let/const helpers: NewPipe's standalone snippets need copies,
+            // but this in-scope bridge can call the original declarations directly.
             $signatureBridge
-            window.__lynoxTransformThrottling = function(streamUrl) {
-                const originalUrl = new URL(streamUrl);
-                const encryptedN = originalUrl.searchParams.get("n");
-                if (!encryptedN) return originalUrl.toString();
-                const playerUrl = $throttlingFunctionName("https://www.youtube.com/", "s", undefined);
-                playerUrl.set("n", encryptedN);
-                window.__lynoxApplyThrottlingTransform(playerUrl);
-                const decodedN = playerUrl.get("n");
-                if (!decodedN || decodedN === encryptedN) {
-                    throw new Error("YouTube throttling parameter was not transformed");
-                }
-                originalUrl.searchParams.set("n", decodedN);
-                return originalUrl.toString();
-            };
+            $throttlingBridge
         """.trimIndent()
         return buildString(playerScript.length + bridge.length + 2) {
             append(playerScript, 0, closing.range.first)
