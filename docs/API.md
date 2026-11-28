@@ -78,3 +78,13 @@ Example:
     )
 
 The static provider is not a substitute for querying dynamic device/player capabilities.
+
+
+## JSON API transport
+
+`JsonApiClient` is a common provider utility for decoding JSON GET responses through an injected platform `ManifestHttpClient`. It accepts a kotlinx.serialization `DeserializationStrategy<T>` and returns `EngineResult<T>`. It validates HTTP(S) URLs and JSON content types, applies bounded response and timeout settings, maps HTTP failures to typed engine errors, and propagates coroutine cancellation. It does not define source endpoints or authentication.
+
+```kotlin
+val api = JsonApiClient(platformHttpClient)
+val result = api.get("https://api.example.test/v1/items", ItemDto.serializer())
+```
