@@ -118,6 +118,7 @@ object YouTubeParser {
         return parsePlayerResponseWithTransform(
             htmlOrJson,
             sourceUrl,
+            contentPlaybackNonce,
             transform@ { url, parameter, encryptedSignature ->
                 var resolvedUrl = url
                 if (!encryptedSignature.isNullOrBlank()) {
@@ -132,8 +133,7 @@ object YouTubeParser {
                         ?.takeIf(String::isNotBlank) ?: return@transform null
                 }
                 resolvedUrl
-            },
-            contentPlaybackNonce
+            }
         )
     }
 
@@ -144,8 +144,8 @@ object YouTubeParser {
     suspend fun parsePlayerResponseWithTransform(
         htmlOrJson: String,
         sourceUrl: String,
-        transformUrl: suspend (url: String, signatureParameter: String?, encryptedSignature: String?) -> String?,
-        contentPlaybackNonce: String? = null
+        contentPlaybackNonce: String? = null,
+        transformUrl: suspend (url: String, signatureParameter: String?, encryptedSignature: String?) -> String?
     ): Result<ResolvedMedia> {
         return try {
             val rootElement = extractJsonPayload(htmlOrJson)
