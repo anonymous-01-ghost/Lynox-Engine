@@ -59,7 +59,7 @@ class DirectUrlMediaResolver : MediaResolver {
     }
 
     private fun isValidAuthority(authority: String): Boolean {
-        if (authority.isBlank() || authority.any { it.isWhitespace() || it == '@' || it == '\\\\' }) {
+        if (authority.isBlank() || authority.any { it.isWhitespace() || it == '@' || it == '\\' }) {
             return false
         }
 

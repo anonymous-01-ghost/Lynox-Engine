@@ -54,7 +54,7 @@ class DirectUrlMediaResolverTest {
             "https://cdn.example.test:abc/song.mp3",
             "https://cdn.example.test:70000/song.mp3",
             "https://bad..host/song.mp3",
-            "https://cdn.example.test\\\\song.mp3"
+            "https://cdn.example.test\\song.mp3"
         ).forEach { url ->
             val result = assertIs<EngineResult.Failure>(
                 DirectUrlMediaResolver().resolve(url)
