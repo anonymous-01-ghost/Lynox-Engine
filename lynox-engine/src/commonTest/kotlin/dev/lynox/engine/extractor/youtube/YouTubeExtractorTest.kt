@@ -179,6 +179,7 @@ class YouTubeExtractorTest {
         val playerScript = """
             var _yt_player={};(function(g){
               var QO=function(a,b,c){
+                var bracePattern = /\\{[^}]+\\}/g;
                 var result = createPlayerUrl(a,b,c);
                 result.set("alr","yes");
                 g&&result.toString();
@@ -446,7 +447,7 @@ class YouTubeExtractorTest {
     }
 
     @Test
-    fun resolverFallsBackToEmbeddedPageWhenIframeApiDoesNotExposePlayerVersion() = runTest {
+    fun resolverFallsBackToEmbedPageWhenIframePlayerScriptIsIncompatible() = runTest {
         val requests = mutableListOf<ManifestHttpRequest>()
         val mockClient = object : ManifestHttpClient {
             override suspend fun get(request: ManifestHttpRequest): ManifestHttpResponse {
@@ -454,8 +455,14 @@ class YouTubeExtractorTest {
                 return when (request.url) {
                     "https://www.youtube.com/iframe_api" -> ManifestHttpResponse(
                         statusCode = 200,
-                        body = "iframe api without a player path"
+                        body = """var player = "https://www.youtube.com/s/player/abcd1234/iframe_api.js";"""
                     )
+                    request.url.endsWith("/player_ias.vflset/en_US/base.js") ||
+                        request.url.endsWith("/player_es6.vflset/en_US/base.js") ->
+                        ManifestHttpResponse(
+                            statusCode = 200,
+                            body = "HTTP 200 but this player build has no recognized transform helper"
+                        )
                     "https://www.youtube.com/embed/dQw4w9WgXcQ" -> ManifestHttpResponse(
                         statusCode = 200,
                         body = """<script>var ytcfg={"jsUrl":"/s/player/efgh5678/player_ias.vflset/en_GB/base.js"};</script>"""
