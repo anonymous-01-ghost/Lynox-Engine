@@ -144,38 +144,101 @@ class YouTubeMediaResolver(
     private suspend fun loadPlayerScript(): YouTubePlayerScript {
         cachedPlayerScript?.let { return it }
 
-        val iframeResponse = httpClient.get(
-            ManifestHttpRequest(
-                url = "https://www.youtube.com/iframe_api",
-                maxResponseChars = maxResponseChars,
-                timeoutMillis = timeoutMillis,
-                headers = playerHeaders
-            )
-        )
-        if (iframeResponse.statusCode !in 200..299) {
-            throw IllegalStateException("YouTube iframe API returned HTTP " + iframeResponse.statusCode)
-        }
-
-        val playerId = YouTubePlayerScriptParser.extractPlayerId(iframeResponse.body)
-            ?: throw IllegalStateException("Could not identify the current YouTube player version")
-
         var lastStatus = 0
-        for (playerUrl in YouTubePlayerScriptParser.playerScriptUrls(playerId)) {
-            val response = httpClient.get(
+        var iframePlayerId: String? = null
+
+        // Primary discovery path: YouTube's IFrame API.
+        try {
+            val iframeResponse = httpClient.get(
                 ManifestHttpRequest(
-                    url = playerUrl,
+                    url = "https://www.youtube.com/iframe_api",
                     maxResponseChars = maxResponseChars,
                     timeoutMillis = timeoutMillis,
                     headers = playerHeaders
                 )
             )
-            lastStatus = response.statusCode
-            if (response.statusCode !in 200..299) continue
+            lastStatus = iframeResponse.statusCode
+            if (iframeResponse.statusCode in 200..299) {
+                iframePlayerId = YouTubePlayerScriptParser.extractPlayerId(iframeResponse.body)
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // The embedded watch page below is the supported discovery fallback.
+        }
 
+        if (iframePlayerId != null) {
+            for (playerUrl in YouTubePlayerScriptParser.playerScriptUrls(iframePlayerId)) {
+                val (loaded, status) = downloadCompatiblePlayerScript(playerUrl, iframePlayerId)
+                lastStatus = status
+                if (loaded != null) {
+                    cachedPlayerScript = loaded
+                    return loaded
+                }
+            }
+        }
+
+        // Fallback discovery path: extract the exact base.js URL from /embed/{videoId}.
+        val embedResponse = try {
+            httpClient.get(
+                ManifestHttpRequest(
+                    url = "https://www.youtube.com/embed/" +
+                        YouTubeParser.extractVideoIdFromResolver(sourceUrl = "") ,
+                    maxResponseChars = maxResponseChars,
+                    timeoutMillis = timeoutMillis,
+                    headers = playerHeaders
+                )
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            throw IllegalStateException(
+                "Could not discover YouTube player through IFrame API or embedded watch page",
+                error
+            )
+        }
+        lastStatus = embedResponse.statusCode
+
+        if (embedResponse.statusCode in 200..299) {
+            val playerUrl = YouTubePlayerScriptParser.extractPlayerScriptUrl(embedResponse.body)
+            if (playerUrl != null) {
+                val playerId = YouTubePlayerScriptParser.playerIdFromScriptUrl(playerUrl)
+                    ?: iframePlayerId
+                    ?: "unknown"
+                val (loaded, status) = downloadCompatiblePlayerScript(playerUrl, playerId)
+                lastStatus = status
+                if (loaded != null) {
+                    cachedPlayerScript = loaded
+                    return loaded
+                }
+            }
+        }
+
+        throw IllegalStateException(
+            "Could not load a compatible YouTube player transform script (last HTTP status: " +
+                lastStatus + ")"
+        )
+    }
+
+    private suspend fun downloadCompatiblePlayerScript(
+        playerUrl: String,
+        playerId: String
+    ): Pair<YouTubePlayerScript?, Int> {
+        val response = httpClient.get(
+            ManifestHttpRequest(
+                url = playerUrl,
+                maxResponseChars = maxResponseChars,
+                timeoutMillis = timeoutMillis,
+                headers = playerHeaders
+            )
+        )
+        if (response.statusCode !in 200..299) return null to response.statusCode
+
+        return try {
             val functionName = YouTubePlayerScriptParser.transformFunctionName(response.body)
-                ?: continue
+                ?: return null to response.statusCode
             val timestamp = YouTubePlayerScriptParser.signatureTimestamp(response.body)
-            val loaded = YouTubePlayerScript(
+            YouTubePlayerScript(
                 playerId = playerId,
                 url = playerUrl,
                 signatureTimestamp = timestamp,
@@ -184,14 +247,10 @@ class YouTubeMediaResolver(
                     response.body,
                     functionName
                 )
-            )
-            cachedPlayerScript = loaded
-            return loaded
+            ) to response.statusCode
+        } catch (_: Exception) {
+            null to response.statusCode
         }
-
-        throw IllegalStateException(
-            "Could not load a compatible YouTube player transform script (last HTTP status: " + lastStatus + ")"
-        )
     }
 
     private fun buildPlayerRequestBody(
