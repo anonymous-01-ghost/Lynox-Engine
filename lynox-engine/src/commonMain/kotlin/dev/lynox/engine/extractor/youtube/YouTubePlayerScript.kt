@@ -31,8 +31,8 @@ internal object YouTubePlayerScriptParser {
     // Signature deobfuscation and n throttling use different player functions.
     // These patterns follow NewPipe's independent signature-function discovery.
     private val signatureFunctionPatterns = listOf(
-        Regex("""\b[A-Za-z0-9_$]+&&\([A-Za-z0-9_$]+=([A-Za-z0-9_$]{2,})\((\d+,)decodeURIComponent\([A-Za-z0-9_$]+\)\)"""),
-        Regex("""\b[A-Za-z0-9_$]+&&\([A-Za-z0-9_$]+=([A-Za-z0-9_$]{2,})\(decodeURIComponent\([A-Za-z0-9_$]+\)\)"""),
+        Regex("""\b[A-Za-z0-9_$]+&&\([A-Za-z0-9_$]+=([A-Za-z0-9_$]{2,})\((\d+,)decodeURIComponent\([A-Za-z0-9_$.]+\)\)"""),
+        Regex("""\b[A-Za-z0-9_$]+&&\([A-Za-z0-9_$]+=([A-Za-z0-9_$]{2,})\(decodeURIComponent\([A-Za-z0-9_$.]+\)\)"""),
         Regex("""\bm=([A-Za-z0-9_$]{2,})\(decodeURIComponent\(h\.s\)\)"""),
         Regex("""\bc&&\(c=([A-Za-z0-9_$]{2,})\(decodeURIComponent\(c\)\)"""),
         Regex("""(?:\b|[^A-Za-z0-9$])([A-Za-z0-9_$]{2,})\s*=\s*function\(\s*a\s*\)\s*\{\s*a\s*=\s*a\.split\(\s*""\s*\)"""),
