@@ -251,7 +251,11 @@ object YouTubeParser {
             height = height,
             frameRate = fps,
             contentLength = contentLength,
-            isDefault = false
+            isDefault = false,
+            httpHeaders = mapOf(
+                "Referer" to "https://www.youtube.com/",
+                "Origin" to "https://www.youtube.com"
+            )
         )
     }
 
