@@ -1,40 +1,56 @@
 # Architecture
 
-Lynox Engine is an in-process Kotlin Multiplatform library. The core owns normalized models and public contracts; source-specific adapters are separate implementations injected into the engine.
+Lynox Engine is an in-process Kotlin Multiplatform library. The core owns normalized models, validation, typed results and public contracts. Applications inject provider implementations and platform networking.
 
 ## Dependency direction
 
-    Consuming application (LynoxMusic, Android/iOS/PC apps)
-                         |
-                  Lynox public API
-                         |
-             Core models + typed results
-                         |
-                MediaResolver contract
-                         |
-             Source-specific adapter module
-                         |
-          Permitted source access mechanisms
+    Consuming application
+             |
+      Lynox public API
+             |
+     Core models + results
+             |
+    Provider / MediaResolver contracts
+             |
+       Source adapter module
+             |
+    Permitted source access methods
 
-The core must not require a Lynox backend, Google Cloud project, YouTube Data API key, or AI service. Applications own their platform lifecycle and playback UI.
+The core does not require a Lynox backend, Google Cloud project, YouTube Data API key, AI service, Ktor runtime or NewPipe runtime dependency.
 
-## Extraction contract
+## Implemented contracts
 
-- MediaResolver.resolve(sourceUrl) resolves a source URL.
-- ResolvedMedia represents the resolved media item.
-- MediaStream represents an available audio, video, or combined rendition.
-- Stream URLs may expire. They are not placed in the existing long-lived metadata cache.
-- Adapters own source-specific parsing, network behavior, refresh rules and capability reporting.
-- An adapter must use access methods permitted for its source; it must not bypass DRM, authentication, paywalls or other access controls.
+- SearchProvider, MetadataProvider and CatalogProvider supply normalized search, metadata and catalog results.
+- MediaResolver.resolve(sourceUrl) returns normalized ResolvedMedia.
+- MediaStream represents audio, video or combined renditions with optional MIME, codec, bitrate, resolution, frame rate and language metadata.
+- LynoxEngine.resolveMedia() validates absolute HTTP(S) URLs and delegates to the injected resolver.
+- Successful search, metadata and catalog responses use an in-memory LRU/TTL cache. Temporary resolved stream URLs are deliberately not cached.
+- Provider implementations must propagate coroutine cancellation.
 
-The contract is not an extractor implementation. A source adapter is only complete after fixture-based parser tests, network/error tests, and playback validation on each claimed platform.
+## Current resolver implementations
+
+- DirectUrlMediaResolver classifies direct HTTP(S) media-file URLs with recognized extensions. It does not fetch pages, inspect service APIs or discover stream URLs.
+- HlsMasterPlaylistParser parses a caller-supplied HLS master manifest, including variants, audio renditions and referenced subtitle renditions.
+- HlsManifestResolver obtains a manifest through an injected bounded HTTP client and passes it to the common parser.
+- Android, JVM and iOS provide native HTTP clients for the HLS manifest contract.
+
+The HLS parser is not a service extractor, does not download media segments and does not implement DRM. The direct-file resolver is not a page extractor.
 
 ## Source sets
 
-- commonMain: API contracts, models, validation and shared logic.
-- androidMain: Android-specific integrations.
-- iosMain: Kotlin/Native iOS integrations.
-- jvmMain: desktop/JVM integrations.
-- commonTest: platform-neutral tests.
+- commonMain: API contracts, models, validation, cache, selector and HLS parsing.
+- androidMain: Android HTTP and codec capability integrations.
+- iosMain: URLSession HTTP and AVFoundation capability integrations.
+- jvmMain: JVM HTTP integration.
+- commonTest: platform-neutral behavior tests.
+- jvmTest: local HTTP integration tests.
 
-Keep source-specific code behind interfaces. Avoid embedding source-specific HTTP assumptions in the core.
+## Required boundary for future adapters
+
+Each source adapter must declare supported URLs, access method, required headers or authentication, permitted use, supported platforms, error mapping and expiration behavior. Keep source-specific parsing and networking outside the core.
+
+Adapters must use access methods permitted for their source. The project must not bypass DRM, authentication, paywalls or other access controls. A contract or parser alone is not a completed source adapter.
+
+## Remaining product work
+
+A production source adapter, real-device playback validation, Media3 renderer integration, iOS Swift/AVPlayer integration, desktop player integration and consumer samples remain outstanding. LynoxMusic must retain its current NewPipe integration until a permitted replacement has demonstrated functional parity.

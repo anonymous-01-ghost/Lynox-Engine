@@ -70,7 +70,7 @@ class HlsMasterPlaylistParser {
             } else if (!line.startsWith("#") && pendingVariant != null) {
                 val attributes = pendingVariant
                 val variantUrl = resolveUrl(baseUrl, line)
-                if (attributes != null && variantUrl != null) {
+                if (variantUrl != null) {
                     variants += Variant(attributes, variantUrl)
                 }
                 pendingVariant = null
