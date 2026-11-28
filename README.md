@@ -4,21 +4,18 @@ Lynox Engine is an independent Kotlin Multiplatform library for media search, me
 
 ## Project status
 
-The multiplatform library and its provider-neutral API are implemented. The Android library, JVM target, and iOS XCFramework are built independently by GitHub Actions.
+Lynox Engine contains its own YouTube integration and player-script extraction flow. LisomPlay consumes the engine as a library; Android Media3 remains responsible for audio playback after the engine resolves a playable stream URL.
 
-**Source integrations are separate from the engine core.** The core does not include NewPipe, YouTube scraping, a hosted backend, Google Cloud credentials, a YouTube Data API key, or AI tokens. Search, metadata, catalog, and source-resolution behavior is supplied through injected provider interfaces. A configured interface is not itself a working provider: each source integration must be implemented and validated separately.
-
-LynoxMusic currently supplies its YouTube search and metadata provider through NewPipe Extractor. Therefore, the app's YouTube integration has not yet been replaced by an independent Lynox source adapter. Do not remove that working adapter until a permitted replacement and playback path have been implemented and tested.
+The engine does not depend on NewPipe Extractor, does not require a NewPipe runtime, and does not require LisomPlay to keep a second local Git checkout beside its project. The Android library is distributed as a Maven artifact through JitPack. The app downloads the artifact during Gradle dependency resolution.
 
 ## Architecture
 
 - **Core API:** provider-neutral models, typed results, request validation, and in-memory caching.
-- **Search and metadata:** injected `SearchProvider` and `MetadataProvider` contracts.
-- **Catalog:** injected channel and playlist provider contract.
-- **Media resolution:** injected `MediaResolver`, normalized media/rendition models, and stream selection.
+- **YouTube integration:** search, metadata, player-response parsing, player-script transforms, and audio stream resolution implemented inside Lynox Engine.
+- **Catalog:** channel and playlist provider contracts.
+- **Media resolution:** normalized media/rendition models and stream selection.
 - **Platform clients:** platform-specific networking and media capabilities kept outside the common core.
-
-`DirectUrlMediaResolver` recognizes publicly accessible direct media-file URLs with supported extensions. It does not crawl service pages, discover hidden stream URLs, or bypass access controls. A service-specific adapter is required for service pages and catalogs.
+- **Playback:** the consuming app passes the resolved audio URL and request headers to its platform player, such as Android Media3.
 
 The project does not implement DRM circumvention, authentication or paywall bypass, private credential use, or evasion of service restrictions. Use source integrations and playback methods permitted by each service.
 
@@ -49,14 +46,30 @@ On macOS:
 ./gradlew :lynox-engine:assembleLynoxEngineReleaseXCFramework
 ```
 
-GitHub Actions runs the JVM tests, Android assembly, desktop JVM compilation, Maven publication validation, and iOS XCFramework assembly. A configured workflow or queued run is not evidence of success; check the completed run and each job.
+GitHub Actions validates the JVM tests, Android assembly, desktop JVM compilation, Maven publication, and iOS XCFramework assembly. A queued workflow is not evidence of success; check the completed run and each job.
+
+## Distribution
+
+The Android artifact is available through JitPack:
+
+```kotlin
+repositories {
+    maven { url = uri("https://jitpack.io") }
+}
+
+dependencies {
+    implementation("com.github.anonymous-01-ghost.Lynox-Engine:lynox-engine:main-SNAPSHOT")
+}
+```
+
+`main-SNAPSHOT` follows the latest commit on the engine's `main` branch. Use a Git tag instead of the snapshot when an application needs to pin a reproducible release. See [docs/PUBLISHING.md](docs/PUBLISHING.md) and [docs/INTEGRATION.md](docs/INTEGRATION.md).
 
 ## Documentation
 
 - `docs/ARCHITECTURE.md` — architecture and module boundaries.
 - `docs/API.md` — public API.
 - `docs/INTEGRATION.md` — application integration.
-- `docs/LYNOXMUSIC_MIGRATION.md` — migration plan for LynoxMusic.
+- `docs/LYNOXMUSIC_MIGRATION.md` — migration notes for LynoxMusic.
 - `docs/PLATFORM_SUPPORT.md` — platform support.
 - `docs/COMPLIANCE.md` — source and access constraints.
 - `docs/PUBLISHING.md` — publication workflow.
