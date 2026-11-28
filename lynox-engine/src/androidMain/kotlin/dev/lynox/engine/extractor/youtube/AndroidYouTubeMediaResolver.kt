@@ -1,6 +1,7 @@
 package dev.lynox.engine.extractor.youtube
 
 import android.content.Context
+import dev.lynox.engine.extractor.AndroidManifestHttpClient
 import dev.lynox.engine.extractor.ManifestHttpClient
 import dev.lynox.engine.extractor.MediaResolver
 import dev.lynox.engine.extractor.ResolvedMedia
@@ -14,7 +15,7 @@ import dev.lynox.engine.model.EngineResult
  */
 class AndroidYouTubeMediaResolver(
     context: Context,
-    httpClient: ManifestHttpClient,
+    httpClient: ManifestHttpClient = AndroidManifestHttpClient(),
     maxResponseChars: Int = 2_000_000,
     timeoutMillis: Long = 15_000L
 ) : MediaResolver, AutoCloseable {
