@@ -114,7 +114,21 @@ internal object YouTubePlayerScriptParser {
      * body, then include its global split array and helper object when present.
      */
     fun signatureFunction(playerScript: String): SignatureFunction? {
-        for (pattern in signatureFunctionPatterns) {
+        // NewPipe's legacy player layout identifies the URL/signature helper by
+        // the alr marker inside its own balanced function body. Do not use a
+        // dot-all regex here: it can cross function boundaries and capture the
+        // wrong assignment on minified player builds.
+        for (candidate in transformFunctionRegex.findAll(playerScript)) {
+            val name = (1..3).asSequence()
+                .map { candidate.groups[it]?.value.orEmpty() }
+                .firstOrNull(String::isNotBlank) ?: continue
+            val body = extractBalancedBlock(playerScript, candidate.range.last) ?: continue
+            if (!markerRegex.containsMatchIn(body)) continue
+            val functionSource = extractAssignedFunction(playerScript, name) ?: continue
+            return SignatureFunction(name, "", functionSource, "")
+        }
+
+        for (pattern in signatureFunctionPatterns.drop(1)) {
             val match = pattern.find(playerScript) ?: continue
             val name = match.groups.get(1)?.value.orEmpty()
             if (!name.matches(Regex("[A-Za-z_$][A-Za-z0-9_$]*"))) continue
