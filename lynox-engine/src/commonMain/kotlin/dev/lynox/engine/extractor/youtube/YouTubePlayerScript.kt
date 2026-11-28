@@ -37,8 +37,7 @@ internal object YouTubePlayerScriptParser {
         Regex("""\bc&&\(c=([A-Za-z0-9_$]{2,})\(decodeURIComponent\(c\)\)"""),
         Regex("""(?:\b|[^A-Za-z0-9$])([A-Za-z0-9_$]{2,})\s*=\s*function\(\s*a\s*\)\s*\{\s*a\s*=\s*a\.split\(\s*""\s*\)"""),
         Regex("""([A-Za-z0-9_$]+)\s*=\s*function\((\w+)\)\{\s*\2=\s*\2\.split\(\s*""\s*\)\s*;"""),
-        // Legacy URL/signature wrapper pattern used by the YouTube player.
-        Regex("""(\w*)=function([\s\S]*)\{[\s\S]*set\("alr","yes"\);\w&&""")
+
     )
     private val globalSignatureArrayRegex = Regex(
         """(var [A-z]+=['"][\s\S]*['"].split\("[;{]"\))"""
