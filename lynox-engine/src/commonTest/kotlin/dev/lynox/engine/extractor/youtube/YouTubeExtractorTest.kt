@@ -179,7 +179,7 @@ class YouTubeExtractorTest {
         val playerScript = """
             var _yt_player={};(function(g){
               var QO=function(a,b,c){
-                var bracePattern = /\\{[^}]+\\}/g;
+                var bracePattern = /\{[^}]+\}/g;
                 var result = createPlayerUrl(a,b,c);
                 result.set("alr","yes");
                 g&&result.toString();
@@ -457,8 +457,8 @@ class YouTubeExtractorTest {
                         statusCode = 200,
                         body = """var player = "https://www.youtube.com/s/player/abcd1234/iframe_api.js";"""
                     )
-                    request.url.endsWith("/player_ias.vflset/en_US/base.js") ||
-                        request.url.endsWith("/player_es6.vflset/en_US/base.js") ->
+                    "https://www.youtube.com/s/player/abcd1234/player_ias.vflset/en_US/base.js",
+                    "https://www.youtube.com/s/player/abcd1234/player_es6.vflset/en_US/base.js" ->
                         ManifestHttpResponse(
                             statusCode = 200,
                             body = "HTTP 200 but this player build has no recognized transform helper"
