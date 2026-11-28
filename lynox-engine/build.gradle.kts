@@ -3,7 +3,7 @@ import org.jetbrains.kotlin.gradle.plugin.mpp.apple.XCFramework
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.kotlin.serialization)
-    alias(libs.plugins.android.library)
+    alias(libs.plugins.android.kotlin.multiplatform.library)
     id("maven-publish")
 }
 
@@ -11,8 +11,10 @@ group = rootProject.group
 version = rootProject.version
 
 kotlin {
-    androidTarget {
-        publishLibraryVariants("release")
+    android {
+        namespace = "dev.lynox.engine"
+        compileSdk = 36
+        minSdk = 23
     }
 
     jvm()
@@ -36,15 +38,6 @@ kotlin {
             implementation(kotlin("test"))
             implementation(libs.kotlinx.coroutines.test)
         }
-    }
-}
-
-android {
-    namespace = "dev.lynox.engine"
-    compileSdk = 36
-
-    defaultConfig {
-        minSdk = 23
     }
 }
 
