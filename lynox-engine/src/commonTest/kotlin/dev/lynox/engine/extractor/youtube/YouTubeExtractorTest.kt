@@ -177,6 +177,29 @@ class YouTubeExtractorTest {
     }
 
     @Test
+    fun playerScriptParserSupportsNewPipeLegacySignatureHelperMarker() {
+        val playerScript = """
+            var _yt_player={};(function(g){
+              var window=this;
+              var QO=function(a){
+                var parsed = new URL(a);
+                parsed.searchParams.set("sig", "decoded");
+                parsed.set("alr","yes");
+                g&&parsed.toString();
+                return parsed.toString();
+              };
+              var signatureTimestamp=654321;
+            })(_yt_player);
+        """.trimIndent()
+
+        val extracted = YouTubePlayerScriptParser.signatureFunction(playerScript)
+        assertNotNull(extracted)
+        assertEquals("QO", extracted.name)
+        val bridged = YouTubePlayerScriptParser.addTransformBridge(playerScript, extracted, "QO")
+        assertTrue(bridged.contains("QO(encryptedSignature)"))
+        assertTrue(bridged.contains("String(decodedValue)"))
+    }
+    @Test
     fun playerScriptParserFindsUrlHelperWithoutNativeUrlConstructor() {
         val playerScript = """
             var _yt_player={};(function(g){
