@@ -140,6 +140,17 @@ object YouTubeParser {
                     val encryptedSignature = cipher?.encryptedSignature
                     val signatureParameter = cipher?.parameterName
 
+                    // A precomputed signature must be applied before the n transformation,
+                    // because the player script may preserve and rewrite the full URL.
+                    if (cipher != null && encryptedSignature.isNullOrBlank()) {
+                        val plainSignature = cipher.signature ?: continue
+                        candidateUrl = appendSignature(
+                            candidateUrl,
+                            signatureParameter ?: "signature",
+                            plainSignature
+                        )
+                    }
+
                     if (!encryptedSignature.isNullOrBlank() || containsNParameter(candidateUrl)) {
                         candidateUrl = transformUrl(
                             candidateUrl,
@@ -147,13 +158,6 @@ object YouTubeParser {
                             encryptedSignature
                         )?.takeIf(String::isNotBlank)
                             ?: throw IllegalArgumentException("YouTube player did not resolve a stream URL")
-                    } else if (cipher != null) {
-                        val plainSignature = cipher.signature ?: continue
-                        candidateUrl = appendSignature(
-                            candidateUrl,
-                            signatureParameter ?: "signature",
-                            plainSignature
-                        )
                     }
 
                     parseFormat(format, isAdaptive, candidateUrl)?.let(streams::add)
@@ -305,6 +309,10 @@ object YouTubeParser {
                 ?: return null
             extractUrlFromCipher(cipher)
         } ?: return null
+
+        // Never expose a throttled URL as a playable stream when no player
+        // script executor has transformed its n parameter.
+        if (resolvedUrl == null && containsNParameter(rawUrl)) return null
 
         val mimeTypeFull = obj["mimeType"]?.jsonPrimitive?.content ?: "video/mp4"
         val mimeType = mimeTypeFull.substringBefore(';').trim()
