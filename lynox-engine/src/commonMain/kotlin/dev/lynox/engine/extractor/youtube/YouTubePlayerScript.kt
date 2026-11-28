@@ -15,7 +15,7 @@ internal data class YouTubePlayerScript(
     val url: String,
     val signatureTimestamp: Long?,
     val signatureFunction: YouTubePlayerScriptParser.SignatureFunction?,
-    val throttlingFunctionName: String,
+    val throttlingFunctionName: String?,
     val executableSource: String
 )
 
@@ -26,7 +26,7 @@ internal object YouTubePlayerScriptParser {
     // parameter count or use of the native URL constructor.
     // Current player builds may wrap URL handling in their own URL-like object.
     private val transformFunctionRegex = Regex(
-        """(?:function\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\([^)]*\)\s*\{|(?:var\s+|let\s+|const\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s*)?function\s*\([^)]*\)\s*\{|(?:var\s+|let\s+|const\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s*)?\([^)]*\)\s*=>\s*\{)"""
+        """(?:function\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\([^)]*\)\s*\{|(?:var\s+|let\s+|const\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s*)?function\s*\([^)]*\)\s*\{|(?:var\s+|let\s+|const\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][A-Za-z0-9_$]*)\s*=>\s*\{)"""
     )
     // Signature deobfuscation and n throttling use different player functions.
     // These patterns follow NewPipe's independent signature-function discovery.
@@ -154,7 +154,7 @@ internal object YouTubePlayerScriptParser {
         // including let/const bindings used by newer minified player builds.
         val declarationPatterns = listOf(
             Regex("""(?:var\s+|let\s+|const\s+)?@@NAME@@\s*=\s*(?:async\s*)?function\s*\([^)]*\)\s*\{""".replace("@@NAME@@", escapedName)),
-            Regex("""(?:var\s+|let\s+|const\s+)?@@NAME@@\s*=\s*(?:async\s*)?\([^)]*\)\s*=>\s*\{""".replace("@@NAME@@", escapedName)),
+            Regex("""(?:var\s+|let\s+|const\s+)?@@NAME@@\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][A-Za-z0-9_$]*)\s*=>\s*\{""".replace("@@NAME@@", escapedName)),
             Regex("""function\s+@@NAME@@\s*\([^)]*\)\s*\{""".replace("@@NAME@@", escapedName))
         )
         val declaration = declarationPatterns
