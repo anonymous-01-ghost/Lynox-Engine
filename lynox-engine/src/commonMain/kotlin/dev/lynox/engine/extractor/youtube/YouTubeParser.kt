@@ -11,6 +11,8 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
+internal const val YOUTUBE_STREAM_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+
 object YouTubeParser {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -391,6 +393,7 @@ object YouTubeParser {
             contentLength = contentLength,
             isDefault = false,
             httpHeaders = mapOf(
+                "User-Agent" to YOUTUBE_STREAM_USER_AGENT,
                 "Referer" to "https://www.youtube.com/",
                 "Origin" to "https://www.youtube.com"
             )
