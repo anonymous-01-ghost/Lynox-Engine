@@ -107,40 +107,56 @@ internal object YouTubePlayerScriptParser {
             ?: throw IllegalArgumentException("YouTube player script wrapper was not recognized")
 
         val bridge = """
-            window.__lynoxTransform = function(streamUrl, signatureParameter, encryptedSignature) {
-                const transformed = $functionName(
+            window.__lynoxApplyPlayerTransform = function(playerUrl) {
+                if (!playerUrl || typeof playerUrl !== "object") {
+                    throw new Error("YouTube player helper did not return a URL object");
+                }
+                const prototype = Object.getPrototypeOf(playerUrl);
+                const methods = Object.keys(prototype).concat(Object.getOwnPropertyNames(prototype));
+                const ignored = ["constructor", "clone", "set", "get"];
+                for (let index = 0; index < methods.length; index++) {
+                    const method = methods[index];
+                    if (ignored.indexOf(method) !== -1) continue;
+                    if (typeof playerUrl[method] === "function") {
+                        playerUrl[method]();
+                        return;
+                    }
+                }
+                throw new Error("YouTube player transform method was not found");
+            };
+
+            // Resolve signatureCipher's encrypted "s" value. This operation
+            // deliberately does not handle the throttling parameter.
+            window.__lynoxTransformSignature = function(streamUrl, signatureParameter, encryptedSignature) {
+                const playerUrl = $functionName(
                     streamUrl,
                     signatureParameter || "s",
                     encryptedSignature || undefined
                 );
-                if (!transformed) {
-                    throw new Error("YouTube player transform returned no URL");
+                window.__lynoxApplyPlayerTransform(playerUrl);
+                return playerUrl.toString();
+            };
+
+            // Resolve n independently, following the player's URL helper path.
+            window.__lynoxTransformThrottling = function(streamUrl) {
+                const originalUrl = new URL(streamUrl);
+                const encryptedN = originalUrl.searchParams.get("n");
+                if (!encryptedN) return originalUrl.toString();
+
+                const playerUrl = $functionName(
+                    "https://www.youtube.com/",
+                    "s",
+                    undefined
+                );
+                playerUrl.set("n", encryptedN);
+                window.__lynoxApplyPlayerTransform(playerUrl);
+
+                const resolvedN = playerUrl.get("n");
+                if (!resolvedN || resolvedN === encryptedN) {
+                    throw new Error("YouTube throttling parameter was not transformed");
                 }
-                const prototype = Object.getPrototypeOf(transformed);
-                const methods = Object.getOwnPropertyNames(prototype);
-                const ignored = ["constructor", "clone", "set", "get"];
-                let transformInvoked = false;
-                for (let index = 0; index < methods.length; index++) {
-                    const method = methods[index];
-                    if (ignored.indexOf(method) !== -1) continue;
-                    if (typeof transformed[method] === "function") {
-                        transformed[method]();
-                        transformInvoked = true;
-                        break;
-                    }
-                }
-                if (!transformInvoked) {
-                    throw new Error("YouTube player transform method was not found");
-                }
-                const signature = signatureParameter
-                    ? transformed.get(signatureParameter)
-                    : null;
-                const throttling = transformed.get("n");
-                return {
-                    url: transformed.toString(),
-                    signature: signature ? decodeURIComponent(signature) : null,
-                    n: throttling ? decodeURIComponent(throttling) : null
-                };
+                originalUrl.searchParams.set("n", resolvedN);
+                return originalUrl.toString();
             };
         """.trimIndent()
 
@@ -153,12 +169,14 @@ internal object YouTubePlayerScriptParser {
         }
     }
 
-    fun invocation(url: String, signatureParameter: String?, encryptedSignature: String?): String {
-        return "JSON.stringify(window.__lynoxTransform(" +
+    fun signatureInvocation(url: String, signatureParameter: String, encryptedSignature: String): String =
+        "JSON.stringify(window.__lynoxTransformSignature(" +
             "${javascriptString(url)}," +
-            "${signatureParameter?.let(::javascriptString) ?: "null"}," +
-            "${encryptedSignature?.let(::javascriptString) ?: "null"}))"
-    }
+            "${javascriptString(signatureParameter)}," +
+            "${javascriptString(encryptedSignature)}))"
+
+    fun throttlingInvocation(url: String): String =
+        "JSON.stringify(window.__lynoxTransformThrottling(${javascriptString(url)}))"
 
     private fun javascriptString(value: String): String = buildString(value.length + 2) {
         append('"')
