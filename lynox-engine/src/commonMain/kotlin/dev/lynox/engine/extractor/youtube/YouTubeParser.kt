@@ -99,6 +99,41 @@ object YouTubeParser {
 
 
     /**
+     * Parses stream formats while applying YouTube's encrypted signature and throttling
+     * transformations as independent operations.
+     */
+    suspend fun parsePlayerResponseWithTransforms(
+        htmlOrJson: String,
+        sourceUrl: String,
+        transformSignatureUrl: suspend (
+            url: String,
+            signatureParameter: String,
+            encryptedSignature: String
+        ) -> String?,
+        transformThrottlingUrl: suspend (url: String) -> String?
+    ): Result<ResolvedMedia> {
+        return parsePlayerResponseWithTransform(
+            htmlOrJson,
+            sourceUrl,
+            transform@ { url, parameter, encryptedSignature ->
+                var resolvedUrl = url
+                if (!encryptedSignature.isNullOrBlank()) {
+                    resolvedUrl = transformSignatureUrl(
+                        resolvedUrl,
+                        parameter ?: "signature",
+                        encryptedSignature
+                    )?.takeIf(String::isNotBlank) ?: return@transform null
+                }
+                if (containsNParameter(resolvedUrl)) {
+                    resolvedUrl = transformThrottlingUrl(resolvedUrl)
+                        ?.takeIf(String::isNotBlank) ?: return@transform null
+                }
+                resolvedUrl
+            }
+        )
+    }
+
+    /**
      * Parses a player response and resolves signature and throttling transformations
      * before exposing stream URLs to the caller.
      */
