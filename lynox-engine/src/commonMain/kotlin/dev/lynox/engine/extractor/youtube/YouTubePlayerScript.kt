@@ -38,11 +38,10 @@ internal object YouTubePlayerScriptParser {
         Regex("""(?:\b|[^A-Za-z0-9$])([A-Za-z0-9_$]{2,})\s*=\s*function\(\s*a\s*\)\s*\{\s*a\s*=\s*a\.split\(\s*""\s*\)"""),
         Regex("""([A-Za-z0-9_$]+)\s*=\s*function\((\w+)\)\{\s*\2=\s*\2\.split\(\s*""\s*\)\s*;"""),
         // Legacy URL/signature wrapper pattern used by the YouTube player.
-        Regex("""(\w*)=function(.*)\{.*set\("alr","yes"\);\w&&""", RegexOption.DOT_MATCHES_ALL)
+        Regex("""(\w*)=function([\s\S]*)\{[\s\S]*set\("alr","yes"\);\w&&""")
     )
     private val globalSignatureArrayRegex = Regex(
-        """(var [A-z]+=['"].*['"].split\("[;{]"\))""",
-        RegexOption.DOT_MATCHES_ALL
+        """(var [A-z]+=['"][\s\S]*['"].split\("[;{]"\))"""
     )
     private val signatureHelperObjectNameRegex = Regex("""[;,]([A-Za-z0-9_$]{2,})\[..""")
     private val markerRegex = Regex("""\.set\s*\(\s*["']alr["']\s*,\s*["']yes["']\s*\)""")
@@ -53,7 +52,7 @@ internal object YouTubePlayerScriptParser {
             .replace("\\/", "/")
             .replace("\\u002F", "/")
             .replace("\\u002f", "/")
-        return playerIdRegex.find(normalized)?.groupValues?.get(1)
+        return playerIdRegex.find(normalized)?.groups?.get(1)?.value
     }
 
     fun playerScriptUrls(playerId: String): List<String> {
@@ -70,11 +69,11 @@ internal object YouTubePlayerScriptParser {
      */
     fun extractPlayerScriptUrl(embedHtml: String): String? {
         val jsonUrl = Regex("""["']jsUrl["']\s*:\s*["']([^"']+base\.js[^"']*)["']""")
-            .find(embedHtml)?.groupValues?.get(1)
+            .find(embedHtml)?.groups?.get(1)?.value
         val scriptUrl = jsonUrl ?: Regex(
             """<script\b[^>]*\bsrc\s*=\s*["']([^"']*base\.js[^"']*)["']""",
             RegexOption.IGNORE_CASE
-        ).find(embedHtml)?.groupValues?.get(1) ?: return null
+        ).find(embedHtml)?.groups?.get(1)?.value ?: return null
 
         val normalized = scriptUrl
             .replace("\\/", "/")
@@ -95,10 +94,10 @@ internal object YouTubePlayerScriptParser {
 
     fun playerIdFromScriptUrl(scriptUrl: String): String? =
         Regex("""/s/player/([A-Za-z0-9_-]{6,})/""")
-            .find(scriptUrl)?.groupValues?.get(1)
+            .find(scriptUrl)?.groups?.get(1)?.value
 
     fun signatureTimestamp(playerScript: String): Long =
-        timestampRegex.find(playerScript)?.groupValues?.get(1)?.toLongOrNull()
+        timestampRegex.find(playerScript)?.groups?.get(1)?.value?.toLongOrNull()
             ?: throw IllegalArgumentException("YouTube player script did not expose signatureTimestamp")
 
     data class SignatureFunction(
@@ -116,17 +115,17 @@ internal object YouTubePlayerScriptParser {
     fun signatureFunction(playerScript: String): SignatureFunction? {
         for (pattern in signatureFunctionPatterns) {
             val match = pattern.find(playerScript) ?: continue
-            val name = match.groupValues.getOrNull(1).orEmpty()
+            val name = match.groups.get(1)?.value.orEmpty()
             if (!name.matches(Regex("[A-Za-z_$][A-Za-z0-9_$]*"))) continue
-            val capturedPrefix = match.groupValues.getOrNull(2).orEmpty()
+            val capturedPrefix = match.groups.get(2)?.value.orEmpty()
             // Only call-site captures such as "2," are extra arguments. A
             // formal parameter list from the legacy marker pattern is not one.
             val prefix = capturedPrefix.takeIf { it.matches(Regex("\\d+,")) }.orEmpty()
             val functionSource = extractAssignedFunction(playerScript, name) ?: continue
-            val helperName = signatureHelperObjectNameRegex.find(functionSource)?.groupValues?.get(1)
+            val helperName = signatureHelperObjectNameRegex.find(functionSource)?.groups?.get(1)?.value
             val helperSource = helperName?.let { extractAssignedObject(playerScript, it) }
             if (helperName != null && helperSource == null) continue
-            val globalArray = globalSignatureArrayRegex.find(playerScript)?.groupValues?.get(1)
+            val globalArray = globalSignatureArrayRegex.find(playerScript)?.groups?.get(1)?.value
             val dependencies = listOfNotNull(globalArray, helperSource)
                 .distinct()
                 .joinToString("\n")
@@ -160,7 +159,7 @@ internal object YouTubePlayerScriptParser {
             val openingBrace = candidate.range.last
             val body = extractBalancedBlock(playerScript, openingBrace) ?: continue
             val name = (1..3).asSequence()
-                .map { candidate.groupValues[it] }
+                .map { candidate.groups[it]?.value.orEmpty() }
                 .firstOrNull(String::isNotBlank) ?: continue
             // NewPipe's current matcher keys off this marker because the player
             // helper is not required to call the native URL constructor.
