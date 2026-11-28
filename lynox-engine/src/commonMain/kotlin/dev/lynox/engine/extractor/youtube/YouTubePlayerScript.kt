@@ -21,15 +21,13 @@ internal data class YouTubePlayerScript(
 internal object YouTubePlayerScriptParser {
     private val playerIdRegex = Regex("""player/([A-Za-z0-9_-]{6,})/""")
     private val timestampRegex = Regex("""signatureTimestamp\s*[:=]\s*(\d+)""")
-    // YouTube changes minified function arity and syntax between player builds.
-    // Discover named declarations, function expressions and block arrow functions.
-    // YouTube changes minified function arity and syntax between player builds.
-    // Discover named declarations, function expressions and block arrow functions.
+    // Identify the URL/signature helper by its player-specific marker, not its
+    // parameter count or use of the native URL constructor.
+    // Current player builds may wrap URL handling in their own URL-like object.
     private val transformFunctionRegex = Regex(
         """(?:function\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\([^)]*\)\s*\{|(?:var\s+|let\s+|const\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s*)?function\s*\([^)]*\)\s*\{|(?:var\s+|let\s+|const\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s*)?\([^)]*\)\s*=>\s*\{)"""
     )
     private val markerRegex = Regex("""\.set\s*\(\s*["']alr["']\s*,\s*["']yes["']\s*\)""")
-    private val urlTransformRegex = Regex("""(?:new\s+URL\s*\(|\.searchParams\.set\s*\()""")
     private val wrapperEndRegex = Regex("""\}\s*\)\s*\(\s*_yt_player\s*\)\s*;?""")
 
     fun extractPlayerId(iframeApi: String): String? {
@@ -48,6 +46,39 @@ internal object YouTubePlayerScriptParser {
         )
     }
 
+    /**
+     * NewPipe-compatible discovery fallback: the embedded watch page may expose the
+     * exact player script URL even when the IFrame API URL cannot be parsed.
+     */
+    fun extractPlayerScriptUrl(embedHtml: String): String? {
+        val jsonUrl = Regex("""["']jsUrl["']\\s*:\\s*["']([^"']+base\\.js[^"']*)["']""")
+            .find(embedHtml)?.groupValues?.get(1)
+        val scriptUrl = jsonUrl ?: Regex(
+            """<script\\b[^>]*\\bsrc\\s*=\\s*["']([^"']*base\\.js[^"']*)["']""",
+            RegexOption.IGNORE_CASE
+        ).find(embedHtml)?.groupValues?.get(1) ?: return null
+
+        val normalized = scriptUrl
+            .replace("\\\\/", "/")
+            .replace("\\\\u002F", "/")
+            .replace("\\\\u002f", "/")
+            .replace("&amp;", "&")
+        val absolute = when {
+            normalized.startsWith("https://", ignoreCase = true) -> normalized
+            normalized.startsWith("//") -> "https:$normalized"
+            normalized.startsWith("/") -> "https://www.youtube.com$normalized"
+            else -> return null
+        }
+        return absolute.takeIf {
+            it.startsWith("https://www.youtube.com/") &&
+                it.contains("/s/player/") && it.endsWith("base.js")
+        }
+    }
+
+    fun playerIdFromScriptUrl(scriptUrl: String): String? =
+        Regex("""/s/player/([A-Za-z0-9_-]{6,})/""")
+            .find(scriptUrl)?.groupValues?.get(1)
+
     fun signatureTimestamp(playerScript: String): Long =
         timestampRegex.find(playerScript)?.groupValues?.get(1)?.toLongOrNull()
             ?: throw IllegalArgumentException("YouTube player script did not expose signatureTimestamp")
@@ -59,9 +90,9 @@ internal object YouTubePlayerScriptParser {
             val name = (1..3).asSequence()
                 .map { candidate.groupValues[it] }
                 .firstOrNull(String::isNotBlank) ?: continue
-            if (urlTransformRegex.containsMatchIn(body) &&
-                (markerRegex.containsMatchIn(body) || body.contains("searchParams"))
-            ) {
+            // NewPipe's current matcher keys off this marker because the player
+            // helper is not required to call the native URL constructor.
+            if (markerRegex.containsMatchIn(body)) {
                 return name
             }
         }
@@ -79,7 +110,7 @@ internal object YouTubePlayerScriptParser {
             window.__lynoxTransform = function(streamUrl, signatureParameter, encryptedSignature) {
                 const transformed = $functionName(
                     streamUrl,
-                    signatureParameter || undefined,
+                    signatureParameter || "s",
                     encryptedSignature || undefined
                 );
                 if (!transformed) {
@@ -88,12 +119,18 @@ internal object YouTubePlayerScriptParser {
                 const prototype = Object.getPrototypeOf(transformed);
                 const methods = Object.getOwnPropertyNames(prototype);
                 const ignored = ["constructor", "clone", "set", "get"];
+                let transformInvoked = false;
                 for (let index = 0; index < methods.length; index++) {
                     const method = methods[index];
                     if (ignored.indexOf(method) !== -1) continue;
                     if (typeof transformed[method] === "function") {
                         transformed[method]();
+                        transformInvoked = true;
+                        break;
                     }
+                }
+                if (!transformInvoked) {
+                    throw new Error("YouTube player transform method was not found");
                 }
                 const signature = signatureParameter
                     ? transformed.get(signatureParameter)
