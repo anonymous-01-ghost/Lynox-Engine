@@ -146,6 +146,98 @@ class YouTubeExtractorTest {
     }
 
     @Test
+    fun playerScriptParserFindsPlayerVersionAndTransformFunction() {
+        val iframeApi = """var api = "https:\\/\\/www.youtube.com\\/s\\/player\\/abcd1234\\/player_ias.vflset\\/en_US\\/base.js";"""
+        assertEquals("abcd1234", YouTubePlayerScriptParser.extractPlayerId(iframeApi))
+
+        val playerScript = """
+            var _yt_player={};(function(g){
+              var window=this;
+              var transform=function(a,b=void 0,c=void 0){
+                var parsed = new URL(a);
+                parsed.set("alr","yes");
+                return parsed;
+              };
+              var signatureTimestamp=123456;
+            })(_yt_player);
+        """.trimIndent()
+
+        assertEquals(123456L, YouTubePlayerScriptParser.signatureTimestamp(playerScript))
+        assertEquals("transform", YouTubePlayerScriptParser.transformFunctionName(playerScript))
+        val bridged = YouTubePlayerScriptParser.addTransformBridge(playerScript, "transform")
+        assertTrue(bridged.contains("window.__lynoxTransform"))
+        assertTrue(bridged.indexOf("window.__lynoxTransform") < bridged.indexOf("})(_yt_player)"))
+    }
+
+    @Test
+    fun playerScriptInvocationEscapesJsonAndJavaScriptStrings() {
+        val invocation = YouTubePlayerScriptParser.invocation(
+            url = "https://example.com/audio?a=1&b=two\\value",
+            signatureParameter = "sig",
+            encryptedSignature = "quoted\"signature"
+        )
+        assertTrue(invocation.contains("\\\\value"))
+        assertTrue(invocation.contains("quoted"))
+        assertTrue(invocation.startsWith("JSON.stringify(window.__lynoxTransform("))
+    }
+
+    @Test
+    fun parserAppliesEncryptedSignatureAndThrottlingTransformBeforeReturningStream() = runTest {
+        val response = """
+            {
+              "videoDetails": {"title": "Transformed audio", "lengthSeconds": "91"},
+              "streamingData": {
+                "adaptiveFormats": [{
+                  "signatureCipher": "url=https%3A%2F%2Fexample.com%2Faudio.m4a%3Ffoo%3D1%26n%3Dobfuscated&sp=sig&s=encrypted-signature",
+                  "mimeType": "audio/mp4",
+                  "bitrate": 128000
+                }]
+              }
+            }
+        """.trimIndent()
+
+        val seen = mutableListOf<Triple<String, String?, String?>>()
+        val result = YouTubeParser.parsePlayerResponseWithTransform(
+            response,
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+        ) { url, parameter, signature ->
+            seen += Triple(url, parameter, signature)
+            url.replace("n=obfuscated", "n=decoded") + "&sig=decoded-signature"
+        }
+
+        assertTrue(result.isSuccess)
+        assertEquals(1, seen.size)
+        assertTrue(seen.single().first.contains("n=obfuscated"))
+        assertEquals("sig", seen.single().second)
+        assertEquals("encrypted-signature", seen.single().third)
+        assertEquals(
+            "https://example.com/audio.m4a?foo=1&n=decoded&sig=decoded-signature",
+            result.getOrThrow().streams.single().url
+        )
+    }
+
+    @Test
+    fun parserDoesNotReturnDirectUrlWithUnprocessedNParameter() {
+        val response = """
+            {
+              "streamingData": {
+                "adaptiveFormats": [{
+                  "url": "https://example.com/audio.m4a?n=not-decoded",
+                  "mimeType": "audio/mp4",
+                  "bitrate": 128000
+                }]
+              }
+            }
+        """.trimIndent()
+
+        val result = YouTubeParser.parsePlayerResponse(
+            response,
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+        )
+        assertTrue(result.isFailure)
+    }
+
+    @Test
     fun testYouTubeMediaResolverWithMockClient() = runTest {
         val mockClient = object : ManifestHttpClient {
             override suspend fun get(request: ManifestHttpRequest): ManifestHttpResponse {
