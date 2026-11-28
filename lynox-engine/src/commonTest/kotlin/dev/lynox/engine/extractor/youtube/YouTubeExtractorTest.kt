@@ -92,6 +92,56 @@ class YouTubeExtractorTest {
     }
 
     @Test
+    fun testParsePrecomputedSignatureCipher() {
+        val response = """
+            {
+              "videoDetails": {"title": "Cipher URL"},
+              "streamingData": {
+                "adaptiveFormats": [{
+                  "signatureCipher": "url=https%3A%2F%2Fexample.com%2Faudio.m4a%3Fsource%3Dyt&sp=sig&sig=abc%2F123%3D",
+                  "mimeType": "audio/mp4",
+                  "bitrate": 128000
+                }]
+              }
+            }
+        """.trimIndent()
+
+        val result = YouTubeParser.parsePlayerResponse(
+            response,
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+        )
+
+        assertTrue(result.isSuccess)
+        assertEquals(
+            "https://example.com/audio.m4a?source=yt&sig=abc%2F123%3D",
+            result.getOrThrow().streams.single().url
+        )
+    }
+
+    @Test
+    fun testEncryptedSignatureCipherIsNotReturnedAsPlayableUrl() {
+        val response = """
+            {
+              "videoDetails": {"title": "Encrypted signature"},
+              "streamingData": {
+                "adaptiveFormats": [{
+                  "signatureCipher": "url=https%3A%2F%2Fexample.com%2Faudio.m4a&sp=sig&s=encrypted-value",
+                  "mimeType": "audio/mp4",
+                  "bitrate": 128000
+                }]
+              }
+            }
+        """.trimIndent()
+
+        val result = YouTubeParser.parsePlayerResponse(
+            response,
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+        )
+
+        assertTrue(result.isFailure)
+    }
+
+    @Test
     fun testYouTubeMediaResolverWithMockClient() = runTest {
         val mockClient = object : ManifestHttpClient {
             override suspend fun get(request: ManifestHttpRequest): ManifestHttpResponse {
