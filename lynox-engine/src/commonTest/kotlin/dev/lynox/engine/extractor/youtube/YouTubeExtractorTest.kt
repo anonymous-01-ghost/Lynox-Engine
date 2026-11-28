@@ -170,9 +170,9 @@ class YouTubeExtractorTest {
         val bridged = YouTubePlayerScriptParser.addTransformBridge(playerScript, "transform")
         assertTrue(bridged.contains("window.__lynoxTransform"))
         assertTrue(bridged.contains("YouTube signature deobfuscation function was not found"))
-        assertTrue(bridged.contains("__lynoxApplyThrottlingTransform"))
+        assertTrue(bridged.contains("window.__lynoxTransformThrottling"))
         assertTrue(bridged.contains("playerUrl[method]();"))
-        assertTrue(bridged.contains("return;"))
+        assertTrue(bridged.contains("return originalUrl.toString();"))
         assertTrue(bridged.indexOf("window.__lynoxTransform") < bridged.indexOf("})(_yt_player)"))
     }
 
