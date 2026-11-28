@@ -148,7 +148,7 @@ class YouTubeExtractorTest {
     @Test
     fun playerScriptParserFindsPlayerVersionAndTransformFunction() {
         val iframeApi = """var api = "https://www.youtube.com/s/player/abcd1234/player_ias.vflset/en_US/base.js";"""
-        val escapedIframeApi = """var api = "https:\\/www.youtube.com\\/s\\/player\\/abcd1234\\/player_ias.vflset\\/en_US\\/base.js";"""
+        val escapedIframeApi = "var api = \"https:\\/\\/www.youtube.com\\/s\\/player\\/abcd1234\\/player_ias.vflset\\/en_US\\/base.js\";"
         assertEquals("abcd1234", YouTubePlayerScriptParser.extractPlayerId(iframeApi))
         assertEquals("abcd1234", YouTubePlayerScriptParser.extractPlayerId(escapedIframeApi))
 
