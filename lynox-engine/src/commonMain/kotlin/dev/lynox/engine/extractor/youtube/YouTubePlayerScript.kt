@@ -51,17 +51,17 @@ internal object YouTubePlayerScriptParser {
      * exact player script URL even when the IFrame API URL cannot be parsed.
      */
     fun extractPlayerScriptUrl(embedHtml: String): String? {
-        val jsonUrl = Regex("""["']jsUrl["']\\s*:\\s*["']([^"']+base\\.js[^"']*)["']""")
+        val jsonUrl = Regex("""["']jsUrl["']\s*:\s*["']([^"']+base\.js[^"']*)["']""")
             .find(embedHtml)?.groupValues?.get(1)
         val scriptUrl = jsonUrl ?: Regex(
-            """<script\\b[^>]*\\bsrc\\s*=\\s*["']([^"']*base\\.js[^"']*)["']""",
+            """<script\b[^>]*\bsrc\s*=\s*["']([^"']*base\.js[^"']*)["']""",
             RegexOption.IGNORE_CASE
         ).find(embedHtml)?.groupValues?.get(1) ?: return null
 
         val normalized = scriptUrl
-            .replace("\\\\/", "/")
-            .replace("\\\\u002F", "/")
-            .replace("\\\\u002f", "/")
+            .replace("\\/", "/")
+            .replace("\\u002F", "/")
+            .replace("\\u002f", "/")
             .replace("&amp;", "&")
         val absolute = when {
             normalized.startsWith("https://", ignoreCase = true) -> normalized
