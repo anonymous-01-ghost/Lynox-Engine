@@ -359,6 +359,37 @@ class YouTubeExtractorTest {
     }
 
     @Test
+    fun signatureExtractionIncludesGlobalArrayHelperObjectAndFunctionBody() {
+        val playerScript = """
+            var _yt_player={};(function(g){
+              var U='x;y;z'.split(";");
+              var Hh={0:function(a){a.reverse();}};
+              var DE=function(dummy,a){a=a.split("");Hh[0](a);return a.join("");};
+              var signatureTimestamp=987654;
+              x&&(y=DE(2,decodeURIComponent(h.s)));
+            })(_yt_player);
+        """.trimIndent()
+
+        val extracted = YouTubePlayerScriptParser.signatureFunction(playerScript)
+        assertNotNull(extracted)
+        assertEquals("DE", extracted.name)
+        assertEquals("2,", extracted.prefix)
+        assertTrue(extracted.functionSource.contains("DE=function"))
+        assertTrue(extracted.dependenciesSource.contains("var U="))
+        assertTrue(extracted.dependenciesSource.contains("var Hh="))
+
+        val bridged = YouTubePlayerScriptParser.addTransformBridge(
+            playerScript,
+            extracted,
+            "QO"
+        )
+        assertTrue(bridged.contains("var U="))
+        assertTrue(bridged.contains("var Hh="))
+        assertTrue(bridged.contains("var DE=function"))
+        assertTrue(bridged.contains("DE(2,encryptedSignature)"))
+    }
+
+    @Test
     fun parserSkipsAnUnsupportedFormatAndKeepsOtherPlayableFormats() = runTest {
         val response = """
             {

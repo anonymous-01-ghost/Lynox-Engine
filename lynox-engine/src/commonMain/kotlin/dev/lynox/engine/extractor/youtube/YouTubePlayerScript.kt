@@ -14,8 +14,7 @@ internal data class YouTubePlayerScript(
     val playerId: String,
     val url: String,
     val signatureTimestamp: Long,
-    val signatureFunctionName: String?,
-    val signatureFunctionPrefix: String,
+    val signatureFunction: YouTubePlayerScriptParser.SignatureFunction?,
     val throttlingFunctionName: String,
     val executableSource: String
 )
@@ -36,9 +35,16 @@ internal object YouTubePlayerScriptParser {
         Regex("""\b[A-Za-z0-9_$]+&&\([A-Za-z0-9_$]+=([A-Za-z0-9_$]{2,})\(decodeURIComponent\([A-Za-z0-9_$]+\)\)"""),
         Regex("""\bm=([A-Za-z0-9_$]{2,})\(decodeURIComponent\(h\.s\)\)"""),
         Regex("""\bc&&\(c=([A-Za-z0-9_$]{2,})\(decodeURIComponent\(c\)\)"""),
-        Regex("""(?:\b|[^A-Za-z0-9$])([A-Za-z0-9_$]{2,})\s*=\s*function\(\s*a\s*\)\s*\{\s*a\s*=\s*a\.split\(["]["]\)"""),
-        Regex("""([A-Za-z0-9_$]+)\s*=\s*function\((\w+)\)\{\s*\2=\s*\2\.split\(["]["]\)\s*;""")
+        Regex("""(?:\b|[^A-Za-z0-9$])([A-Za-z0-9_$]{2,})\s*=\s*function\(\s*a\s*\)\s*\{\s*a\s*=\s*a\.split\(\s*""\s*\)"""),
+        Regex("""([A-Za-z0-9_$]+)\s*=\s*function\((\w+)\)\{\s*\2=\s*\2\.split\(\s*""\s*\)\s*;"""),
+        // Legacy URL/signature wrapper pattern used by the YouTube player.
+        Regex("""(\w*)=function(.*)\{.*set\("alr","yes"\);\w&&""", RegexOption.DOT_MATCHES_ALL)
     )
+    private val globalSignatureArrayRegex = Regex(
+        """(var [A-z]+=['"].*['"].split\("[;{]"\))""",
+        RegexOption.DOT_MATCHES_ALL
+    )
+    private val signatureHelperObjectNameRegex = Regex("""[;,]([A-Za-z0-9_$]{2,})\[..""")
     private val markerRegex = Regex("""\.set\s*\(\s*["']alr["']\s*,\s*["']yes["']\s*\)""")
     private val wrapperEndRegex = Regex("""\}\s*\)\s*\(\s*_yt_player\s*\)\s*;?""")
 
@@ -95,17 +101,58 @@ internal object YouTubePlayerScriptParser {
         timestampRegex.find(playerScript)?.groupValues?.get(1)?.toLongOrNull()
             ?: throw IllegalArgumentException("YouTube player script did not expose signatureTimestamp")
 
-    data class SignatureFunction(val name: String, val prefix: String)
+    data class SignatureFunction(
+        val name: String,
+        val prefix: String,
+        val functionSource: String,
+        val dependenciesSource: String
+    )
 
+    /**
+     * Extract the signature function and the small set of dependencies it uses.
+     * This mirrors NewPipe's strategy: identify the call site, get the function
+     * body, then include its global split array and helper object when present.
+     */
     fun signatureFunction(playerScript: String): SignatureFunction? {
         for (pattern in signatureFunctionPatterns) {
             val match = pattern.find(playerScript) ?: continue
             val name = match.groupValues.getOrNull(1).orEmpty()
             if (!name.matches(Regex("[A-Za-z_$][A-Za-z0-9_$]*"))) continue
-            val prefix = match.groupValues.getOrNull(2).orEmpty()
-            return SignatureFunction(name, prefix)
+            val capturedPrefix = match.groupValues.getOrNull(2).orEmpty()
+            // Only call-site captures such as "2," are extra arguments. A
+            // formal parameter list from the legacy marker pattern is not one.
+            val prefix = capturedPrefix.takeIf { it.matches(Regex("\\d+,")) }.orEmpty()
+            val functionSource = extractAssignedFunction(playerScript, name) ?: continue
+            val helperName = signatureHelperObjectNameRegex.find(functionSource)?.groupValues?.get(1)
+            val helperSource = helperName?.let { extractAssignedObject(playerScript, it) }
+            if (helperName != null && helperSource == null) continue
+            val globalArray = globalSignatureArrayRegex.find(playerScript)?.groupValues?.get(1)
+            val dependencies = listOfNotNull(globalArray, helperSource)
+                .distinct()
+                .joinToString("\n")
+            return SignatureFunction(name, prefix, functionSource, dependencies)
         }
         return null
+    }
+
+    private fun extractAssignedFunction(source: String, name: String): String? {
+        val declaration = Regex(
+            """(?:var\s+)?${Regex.escape(name)}\s*=\s*function\s*\([^)]*\)\s*\{"""
+        ).find(source) ?: return null
+        val openingBrace = declaration.range.last
+        val body = extractBalancedBlock(source, openingBrace) ?: return null
+        val endExclusive = openingBrace + body.length
+        return source.substring(declaration.range.first, endExclusive).trimEnd() + ";"
+    }
+
+    private fun extractAssignedObject(source: String, name: String): String? {
+        val declaration = Regex(
+            """(?:var\s+)?${Regex.escape(name)}\s*=\s*\{"""
+        ).find(source) ?: return null
+        val openingBrace = declaration.range.last
+        val body = extractBalancedBlock(source, openingBrace) ?: return null
+        val endExclusive = openingBrace + body.length
+        return source.substring(declaration.range.first, endExclusive).trimEnd() + ";"
     }
 
     fun transformFunctionName(playerScript: String): String? {
@@ -126,8 +173,7 @@ internal object YouTubePlayerScriptParser {
 
     fun addTransformBridge(
         playerScript: String,
-        signatureFunctionName: String?,
-        signatureFunctionPrefix: String,
+        signatureFunction: SignatureFunction?,
         throttlingFunctionName: String
     ): String {
         require(throttlingFunctionName.matches(Regex("[A-Za-z_$][A-Za-z0-9_$]*"))) {
@@ -135,10 +181,13 @@ internal object YouTubePlayerScriptParser {
         }
         val closing = wrapperEndRegex.findAll(playerScript).lastOrNull()
             ?: throw IllegalArgumentException("YouTube player script wrapper was not recognized")
-        val signatureCallArguments = signatureFunctionPrefix + "encryptedSignature"
-        val signatureBridge = if (signatureFunctionName != null) """
+        val signatureDeclarations = signatureFunction?.let {
+            listOf(it.dependenciesSource, it.functionSource).filter(String::isNotBlank).joinToString("\n")
+        }.orEmpty()
+        val signatureCallArguments = signatureFunction?.prefix.orEmpty() + "encryptedSignature"
+        val signatureBridge = if (signatureFunction != null) """
             window.__lynoxTransformSignature = function(streamUrl, signatureParameter, encryptedSignature) {
-                const decoded = $signatureFunctionName($signatureCallArguments);
+                const decoded = ${signatureFunction.name}($signatureCallArguments);
                 if (typeof decoded !== "string" || !decoded) {
                     throw new Error("YouTube signature function returned an empty value");
                 }
@@ -170,6 +219,7 @@ internal object YouTubePlayerScriptParser {
                 }
                 throw new Error("YouTube throttling transform method was not found");
             };
+            $signatureDeclarations
             $signatureBridge
             window.__lynoxTransformThrottling = function(streamUrl) {
                 const originalUrl = new URL(streamUrl);
@@ -195,9 +245,22 @@ internal object YouTubePlayerScriptParser {
         }
     }
 
-    /** Backwards-compatible test/helper overload; production supplies both functions. */
+    /** Compatibility overload for callers that provide only a player URL helper. */
+    fun addTransformBridge(
+        playerScript: String,
+        signatureFunctionName: String?,
+        signatureFunctionPrefix: String,
+        throttlingFunctionName: String
+    ): String {
+        val legacySignature = signatureFunctionName?.let {
+            SignatureFunction(it, signatureFunctionPrefix, "", "")
+        }
+        return addTransformBridge(playerScript, legacySignature, throttlingFunctionName)
+    }
+
+    /** Backwards-compatible test/helper overload. */
     fun addTransformBridge(playerScript: String, functionName: String): String =
-        addTransformBridge(playerScript, null, "", functionName)
+        addTransformBridge(playerScript, null, functionName)
 
     fun signatureInvocation(url: String, signatureParameter: String, encryptedSignature: String): String =
         "JSON.stringify(window.__lynoxTransformSignature(" +

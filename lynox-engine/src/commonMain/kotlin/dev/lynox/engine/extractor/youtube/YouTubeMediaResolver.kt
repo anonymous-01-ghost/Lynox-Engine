@@ -171,7 +171,11 @@ class YouTubeMediaResolver(
     }
 
     private suspend fun loadPlayerScript(videoId: String): YouTubePlayerScript {
-        cachedPlayerScript?.let { return it }
+        cachedPlayerScript?.takeIf { it.playerId != "unknown" }?.let { return it }
+        if (cachedPlayerScript != null) {
+            cachedThrottlingParameters.clear()
+            cachedPlayerScript = null
+        }
 
         var lastStatus = 0
         var iframePlayerId: String? = null
@@ -278,13 +282,11 @@ class YouTubeMediaResolver(
                 playerId = playerId,
                 url = playerUrl,
                 signatureTimestamp = timestamp,
-                signatureFunctionName = signatureFunction?.name,
-                signatureFunctionPrefix = signatureFunction?.prefix.orEmpty(),
+                signatureFunction = signatureFunction,
                 throttlingFunctionName = throttlingFunctionName,
                 executableSource = YouTubePlayerScriptParser.addTransformBridge(
                     response.body,
-                    signatureFunction?.name,
-                    signatureFunction?.prefix.orEmpty(),
+                    signatureFunction,
                     throttlingFunctionName
                 )
             ) to response.statusCode
