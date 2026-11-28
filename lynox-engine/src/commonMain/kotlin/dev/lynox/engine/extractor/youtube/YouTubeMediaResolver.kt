@@ -6,11 +6,15 @@ import dev.lynox.engine.extractor.MediaResolver
 import dev.lynox.engine.extractor.ResolvedMedia
 import dev.lynox.engine.model.EngineError
 import dev.lynox.engine.model.EngineResult
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 class YouTubeMediaResolver(
     private val httpClient: ManifestHttpClient,
     private val maxResponseChars: Int = 2_000_000,
-    private val timeoutMillis: Long = 15_000L
+    private val timeoutMillis: Long = 15_000L,
+    private val playerScriptExecutor: YouTubePlayerScriptExecutor? = null
 ) : MediaResolver {
 
     private val defaultHeaders = mapOf(
@@ -19,30 +23,35 @@ class YouTubeMediaResolver(
         "Accept-Language" to "en-US,en;q=0.9",
         "Content-Type" to "application/json"
     )
+    private val playerHeaders = defaultHeaders - "Content-Type"
+    private var cachedPlayerScript: YouTubePlayerScript? = null
 
     override suspend fun resolve(sourceUrl: String): EngineResult<ResolvedMedia> {
         val videoId = YouTubeParser.extractVideoId(sourceUrl)
             ?: return EngineResult.Failure(EngineError.InvalidRequest("Invalid YouTube URL or video ID"))
 
-        val playerApiUrl = "https://www.youtube.com/youtubei/v1/player"
-        val requestBody = """
-            {
-                "context": {
-                    "client": {
-                        "clientName": "WEB",
-                        "clientVersion": "2.20240101.01.00",
-                        "hl": "en",
-                        "gl": "US"
-                    }
-                },
-                "videoId": "$videoId"
+        val script = if (playerScriptExecutor != null) {
+            try {
+                loadPlayerScript()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                return EngineResult.Failure(
+                    EngineError.ProviderFailure(
+                        "PLAYER_SCRIPT_ERROR",
+                        error.message ?: "Could not prepare YouTube player transforms"
+                    )
+                )
             }
-        """.trimIndent()
+        } else {
+            null
+        }
 
+        val requestBody = buildPlayerRequestBody(videoId, script?.signatureTimestamp)
         val response = try {
             httpClient.get(
                 ManifestHttpRequest(
-                    url = playerApiUrl,
+                    url = "https://www.youtube.com/youtubei/v1/player",
                     maxResponseChars = maxResponseChars,
                     timeoutMillis = timeoutMillis,
                     headers = defaultHeaders,
@@ -58,14 +67,114 @@ class YouTubeMediaResolver(
 
         if (response.statusCode != 200) {
             return EngineResult.Failure(
-                EngineError.ProviderFailure("HTTP_${response.statusCode}", "YouTube player API request failed with status ${response.statusCode}")
+                EngineError.ProviderFailure(
+                    "HTTP_" + response.statusCode,
+                    "YouTube player API request failed with status " + response.statusCode
+                )
             )
         }
 
-        val parseResult = YouTubeParser.parsePlayerResponse(response.body, sourceUrl)
+        val parseResult = if (script != null && playerScriptExecutor != null) {
+            YouTubeParser.parsePlayerResponseWithTransform(response.body, sourceUrl) { url, parameter, signature ->
+                val output = playerScriptExecutor.execute(
+                    script.executableSource,
+                    YouTubePlayerScriptParser.invocation(url, parameter, signature)
+                )
+                val decoded = Json.parseToJsonElement(output).jsonObject
+                decoded["url"]?.jsonPrimitive?.content?.takeIf(String::isNotBlank)
+            }
+        } else {
+            YouTubeParser.parsePlayerResponse(response.body, sourceUrl)
+        }
+
         return parseResult.fold(
             onSuccess = { EngineResult.Success(it) },
-            onFailure = { EngineResult.Failure(EngineError.ProviderFailure("PARSE_ERROR", it.message ?: "Failed to parse YouTube player response")) }
+            onFailure = {
+                EngineResult.Failure(
+                    EngineError.ProviderFailure(
+                        "PARSE_ERROR",
+                        it.message ?: "Failed to parse YouTube player response"
+                    )
+                )
+            }
         )
+    }
+
+    private suspend fun loadPlayerScript(): YouTubePlayerScript {
+        cachedPlayerScript?.let { return it }
+
+        val iframeResponse = httpClient.get(
+            ManifestHttpRequest(
+                url = "https://www.youtube.com/iframe_api",
+                maxResponseChars = maxResponseChars,
+                timeoutMillis = timeoutMillis,
+                headers = playerHeaders
+            )
+        )
+        if (iframeResponse.statusCode !in 200..299) {
+            throw IllegalStateException("YouTube iframe API returned HTTP " + iframeResponse.statusCode)
+        }
+
+        val playerId = YouTubePlayerScriptParser.extractPlayerId(iframeResponse.body)
+            ?: throw IllegalStateException("Could not identify the current YouTube player version")
+
+        var lastStatus = 0
+        for (playerUrl in YouTubePlayerScriptParser.playerScriptUrls(playerId)) {
+            val response = httpClient.get(
+                ManifestHttpRequest(
+                    url = playerUrl,
+                    maxResponseChars = maxResponseChars,
+                    timeoutMillis = timeoutMillis,
+                    headers = playerHeaders
+                )
+            )
+            lastStatus = response.statusCode
+            if (response.statusCode !in 200..299) continue
+
+            val functionName = YouTubePlayerScriptParser.transformFunctionName(response.body)
+                ?: continue
+            val timestamp = YouTubePlayerScriptParser.signatureTimestamp(response.body)
+            val loaded = YouTubePlayerScript(
+                playerId = playerId,
+                url = playerUrl,
+                signatureTimestamp = timestamp,
+                functionName = functionName,
+                executableSource = YouTubePlayerScriptParser.addTransformBridge(
+                    response.body,
+                    functionName
+                )
+            )
+            cachedPlayerScript = loaded
+            return loaded
+        }
+
+        throw IllegalStateException(
+            "Could not load a compatible YouTube player transform script (last HTTP status: " + lastStatus + ")"
+        )
+    }
+
+    private fun buildPlayerRequestBody(videoId: String, signatureTimestamp: Long?): String {
+        val playbackContext = signatureTimestamp?.let {
+            """,
+                "playbackContext": {
+                    "contentPlaybackContext": {
+                        "signatureTimestamp": $it
+                    }
+                }"""
+        }.orEmpty()
+
+        return """
+            {
+                "context": {
+                    "client": {
+                        "clientName": "WEB",
+                        "clientVersion": "2.20240101.01.00",
+                        "hl": "en",
+                        "gl": "US"
+                    }
+                },
+                "videoId": "$videoId"$playbackContext
+            }
+        """.trimIndent()
     }
 }
