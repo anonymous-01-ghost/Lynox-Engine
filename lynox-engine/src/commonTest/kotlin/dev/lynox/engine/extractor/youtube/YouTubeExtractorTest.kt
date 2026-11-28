@@ -486,7 +486,7 @@ class YouTubeExtractorTest {
         assertTrue(result is EngineResult.Success)
         assertEquals("Test Video", result.value.title)
         assertEquals(1, result.value.streams.size)
-        assertTrue(result.value.streams.single().url.contains("&cpn="))
+        assertTrue(Regex("[?&]cpn=[A-Za-z0-9_-]{16}").containsMatchIn(result.value.streams.single().url))
 
         val visitorRequest = requests.single { it.url.contains("/visitor_id?") }
         assertEquals("POST", visitorRequest.method)
