@@ -97,6 +97,91 @@ object YouTubeParser {
         }
     }
 
+
+    /**
+     * Parses a player response and resolves signature and throttling transformations
+     * before exposing stream URLs to the caller.
+     */
+    suspend fun parsePlayerResponseWithTransform(
+        htmlOrJson: String,
+        sourceUrl: String,
+        transformUrl: suspend (url: String, signatureParameter: String?, encryptedSignature: String?) -> String?
+    ): Result<ResolvedMedia> {
+        return try {
+            val rootElement = extractJsonPayload(htmlOrJson)
+            val playerResponse = if (rootElement is JsonObject && rootElement.containsKey("streamingData")) {
+                rootElement
+            } else {
+                findStreamingDataRoot(rootElement)
+                    ?: throw IllegalArgumentException("Could not find streamingData in YouTube response")
+            }
+
+            val videoDetails = playerResponse["videoDetails"]?.jsonObject
+            val title = videoDetails?.get("title")?.jsonPrimitive?.content ?: "YouTube Video"
+            val lengthSeconds = videoDetails?.get("lengthSeconds")?.jsonPrimitive?.content?.toLongOrNull()
+            val streamingData = playerResponse["streamingData"]?.jsonObject
+                ?: throw IllegalArgumentException("streamingData is missing")
+
+            val streams = mutableListOf<MediaStream>()
+            val formatGroups = listOf(
+                (streamingData["formats"]?.jsonArray.orEmpty()) to false,
+                (streamingData["adaptiveFormats"]?.jsonArray.orEmpty()) to true
+            )
+
+            for ((formats, isAdaptive) in formatGroups) {
+                for (element in formats) {
+                    val format = element.jsonObject
+                    val directUrl = format["url"]?.jsonPrimitive?.content
+                    val cipherValue = format["signatureCipher"]?.jsonPrimitive?.content
+                        ?: format["cipher"]?.jsonPrimitive?.content
+                    val cipher = cipherValue?.let(::parseCipherFields)
+
+                    var candidateUrl = directUrl ?: cipher?.url ?: continue
+                    val encryptedSignature = cipher?.encryptedSignature
+                    val signatureParameter = cipher?.parameterName
+
+                    if (!encryptedSignature.isNullOrBlank() || containsNParameter(candidateUrl)) {
+                        candidateUrl = transformUrl(
+                            candidateUrl,
+                            signatureParameter,
+                            encryptedSignature
+                        )?.takeIf(String::isNotBlank)
+                            ?: throw IllegalArgumentException("YouTube player did not resolve a stream URL")
+                    } else if (cipher != null) {
+                        val plainSignature = cipher.signature ?: continue
+                        candidateUrl = appendSignature(
+                            candidateUrl,
+                            signatureParameter ?: "signature",
+                            plainSignature
+                        )
+                    }
+
+                    parseFormat(format, isAdaptive, candidateUrl)?.let(streams::add)
+                }
+            }
+
+            if (streams.isEmpty()) {
+                throw IllegalArgumentException("No playable media streams found after YouTube URL transformation")
+            }
+
+            val expiresAt = streams.firstNotNullOfOrNull { stream ->
+                Regex("expire=([0-9]+)").find(stream.url)?.groupValues?.get(1)?.toLongOrNull()
+            }
+
+            Result.success(
+                ResolvedMedia(
+                    sourceUrl = sourceUrl,
+                    title = title,
+                    durationSeconds = lengthSeconds,
+                    streams = streams,
+                    expiresAtEpochSeconds = expiresAt
+                )
+            )
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
     fun parseMediaItem(htmlOrJson: String, sourceUrl: String): Result<MediaItem> {
         return runCatching {
             val rootElement = extractJsonPayload(htmlOrJson)
@@ -213,8 +298,8 @@ object YouTubeParser {
         return null
     }
 
-    private fun parseFormat(obj: JsonObject, isAdaptive: Boolean): MediaStream? {
-        val rawUrl = obj["url"]?.jsonPrimitive?.content ?: run {
+    private fun parseFormat(obj: JsonObject, isAdaptive: Boolean, resolvedUrl: String? = null): MediaStream? {
+        val rawUrl = resolvedUrl ?: obj["url"]?.jsonPrimitive?.content ?: run {
             val cipher = obj["signatureCipher"]?.jsonPrimitive?.content
                 ?: obj["cipher"]?.jsonPrimitive?.content
                 ?: return null
@@ -257,6 +342,46 @@ object YouTubeParser {
                 "Origin" to "https://www.youtube.com"
             )
         )
+    }
+
+
+    private data class CipherFields(
+        val url: String,
+        val encryptedSignature: String?,
+        val signature: String?,
+        val parameterName: String?
+    )
+
+    private fun parseCipherFields(cipher: String): CipherFields? {
+        val fields = cipher.split('&').mapNotNull { part ->
+            val separator = part.indexOf('=')
+            if (separator <= 0) null
+            else urlDecode(part.substring(0, separator)) to urlDecode(part.substring(separator + 1))
+        }.toMap()
+
+        val url = fields["url"] ?: return null
+        if (!url.startsWith("https://", ignoreCase = true) &&
+            !url.startsWith("http://", ignoreCase = true)
+        ) return null
+
+        val parameterName = fields["sp"]?.takeIf {
+            it.matches(Regex("[A-Za-z0-9_]+"))
+        } ?: "signature"
+
+        return CipherFields(
+            url = url,
+            encryptedSignature = fields["s"]?.takeIf(String::isNotBlank),
+            signature = (fields["sig"] ?: fields["signature"])?.takeIf(String::isNotBlank),
+            parameterName = parameterName
+        )
+    }
+
+    private fun containsNParameter(url: String): Boolean =
+        Regex("[?&]n=[^&]+").containsMatchIn(url)
+
+    private fun appendSignature(url: String, parameter: String, signature: String): String {
+        val separator = if ('?' in url) '&' else '?'
+        return url + separator + parameter + "=" + encodeQueryComponent(signature)
     }
 
     /**
