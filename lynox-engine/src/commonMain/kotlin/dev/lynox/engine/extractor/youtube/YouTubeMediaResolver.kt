@@ -6,9 +6,6 @@ import dev.lynox.engine.extractor.MediaResolver
 import dev.lynox.engine.extractor.ResolvedMedia
 import dev.lynox.engine.model.EngineError
 import dev.lynox.engine.model.EngineResult
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 
 class YouTubeMediaResolver(
     private val httpClient: ManifestHttpClient,
@@ -92,14 +89,22 @@ class YouTubeMediaResolver(
         }
 
         val parseResult = if (script != null && playerScriptExecutor != null) {
-            YouTubeParser.parsePlayerResponseWithTransform(response.body, sourceUrl) { url, parameter, signature ->
-                val output = playerScriptExecutor.execute(
-                    script.executableSource,
-                    YouTubePlayerScriptParser.invocation(url, parameter, signature)
-                )
-                val decoded = Json.parseToJsonElement(output).jsonObject
-                decoded["url"]?.jsonPrimitive?.content?.takeIf(String::isNotBlank)
-            }
+            YouTubeParser.parsePlayerResponseWithTransforms(
+                response.body,
+                sourceUrl,
+                transformSignatureUrl = { url, parameter, signature ->
+                    playerScriptExecutor.execute(
+                        script.executableSource,
+                        YouTubePlayerScriptParser.signatureInvocation(url, parameter, signature)
+                    ).takeIf(String::isNotBlank)
+                },
+                transformThrottlingUrl = { url ->
+                    playerScriptExecutor.execute(
+                        script.executableSource,
+                        YouTubePlayerScriptParser.throttlingInvocation(url)
+                    ).takeIf(String::isNotBlank)
+                }
+            )
         } else {
             YouTubeParser.parsePlayerResponse(response.body, sourceUrl)
         }
