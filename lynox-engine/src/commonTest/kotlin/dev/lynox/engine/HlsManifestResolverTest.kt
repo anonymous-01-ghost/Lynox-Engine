@@ -66,6 +66,44 @@ class HlsManifestResolverTest {
     }
 
     @Test
+    fun rejectsMalformedAuthoritiesBeforeCallingTransport() = runTest {
+        val invalidUrls = listOf(
+            "https://user@media.example.test/master.m3u8",
+            "https://media.example.test:70000/master.m3u8",
+            "https://bad..host/master.m3u8",
+            "https://media.example.test\\\\evil/master.m3u8"
+        )
+        invalidUrls.forEach { url ->
+            var called = false
+            val resolver = HlsManifestResolver(object : ManifestHttpClient {
+                override suspend fun get(request: ManifestHttpRequest): ManifestHttpResponse {
+                    called = true
+                    return ManifestHttpResponse(200, playlist)
+                }
+            })
+            val result = assertIs<EngineResult.Failure>(resolver.resolve(url))
+            assertIs<EngineError.InvalidRequest>(result.error)
+            assertEquals(false, called, "Transport must not receive $url")
+        }
+    }
+
+    @Test
+    fun rejectsMalformedRedirectAuthority() = runTest {
+        val resolver = HlsManifestResolver(object : ManifestHttpClient {
+            override suspend fun get(request: ManifestHttpRequest) =
+                ManifestHttpResponse(
+                    statusCode = 200,
+                    body = playlist,
+                    finalUrl = "https://user@cdn.example.test/master.m3u8"
+                )
+        })
+        val result = assertIs<EngineResult.Failure>(
+            resolver.resolve("https://media.example.test/master.m3u8")
+        )
+        assertIs<EngineError.InvalidRequest>(result.error)
+    }
+
+    @Test
     fun trimsSourceUrlBeforeSendingRequest() = runTest {
         var requestedUrl: String? = null
         val resolver = HlsManifestResolver(object : ManifestHttpClient {
