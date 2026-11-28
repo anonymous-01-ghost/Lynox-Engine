@@ -242,6 +242,10 @@ internal object YouTubePlayerScriptParser {
                         blockComment = true
                         index++
                     }
+                    current == '/' && isRegexLiteralStart(source, index) -> {
+                        index = skipRegexLiteral(source, index)
+                        continue
+                    }
                     current == '"' || current == '\'' || current.code == 96 -> quote = current
                     current == '{' -> depth++
                     current == '}' -> {
@@ -253,5 +257,59 @@ internal object YouTubePlayerScriptParser {
             index++
         }
         return null
+    }
+
+    /**
+     * Distinguish a JavaScript regular-expression literal from division by checking
+     * the preceding token. This prevents braces inside regexes from terminating a
+     * function body scan early.
+     */
+    private fun isRegexLiteralStart(source: String, slashIndex: Int): Boolean {
+        var previous = slashIndex - 1
+        while (previous >= 0 && source[previous].isWhitespace()) previous--
+        if (previous < 0) return true
+
+        val char = source[previous]
+        if (char in "([{=,:;!?&|+-*%^~<>") return true
+        if (char.isLetterOrDigit() || char == '_' || char == '$') {
+            var start = previous
+            while (start > 0 &&
+                (source[start - 1].isLetterOrDigit() || source[start - 1] == '_' || source[start - 1] == '$')
+            ) {
+                start--
+            }
+            return source.substring(start, previous + 1) in setOf(
+                "return", "case", "throw", "typeof", "void", "delete",
+                "in", "of", "yield", "await", "else", "do"
+            )
+        }
+        return false
+    }
+
+    /** Returns the first index after a regular-expression literal and its flags. */
+    private fun skipRegexLiteral(source: String, slashIndex: Int): Int {
+        var index = slashIndex + 1
+        var escaped = false
+        var inCharacterClass = false
+        while (index < source.length) {
+            val char = source[index]
+            if (escaped) {
+                escaped = false
+            } else {
+                when {
+                    char == '\\' -> escaped = true
+                    char == '[' -> inCharacterClass = true
+                    char == ']' -> inCharacterClass = false
+                    char == '/' && !inCharacterClass -> {
+                        index++
+                        while (index < source.length && source[index].isLetter()) index++
+                        return index
+                    }
+                    char == '\n' || char == '\r' -> return index
+                }
+            }
+            index++
+        }
+        return index
     }
 }
