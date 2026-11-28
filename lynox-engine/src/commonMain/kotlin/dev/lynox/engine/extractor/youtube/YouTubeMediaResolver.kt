@@ -246,17 +246,22 @@ class YouTubeMediaResolver(
         if (response.statusCode !in 200..299) return null to response.statusCode
 
         return try {
-            val functionName = YouTubePlayerScriptParser.transformFunctionName(response.body)
+            val throttlingFunctionName = YouTubePlayerScriptParser.transformFunctionName(response.body)
                 ?: return null to response.statusCode
+            val signatureFunction = YouTubePlayerScriptParser.signatureFunction(response.body)
             val timestamp = YouTubePlayerScriptParser.signatureTimestamp(response.body)
             YouTubePlayerScript(
                 playerId = playerId,
                 url = playerUrl,
                 signatureTimestamp = timestamp,
-                functionName = functionName,
+                signatureFunctionName = signatureFunction?.name,
+                signatureFunctionPrefix = signatureFunction?.prefix.orEmpty(),
+                throttlingFunctionName = throttlingFunctionName,
                 executableSource = YouTubePlayerScriptParser.addTransformBridge(
                     response.body,
-                    functionName
+                    signatureFunction?.name,
+                    signatureFunction?.prefix.orEmpty(),
+                    throttlingFunctionName
                 )
             ) to response.statusCode
         } catch (_: Exception) {

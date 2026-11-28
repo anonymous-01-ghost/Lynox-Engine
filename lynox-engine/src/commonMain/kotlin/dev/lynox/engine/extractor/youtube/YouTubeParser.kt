@@ -158,6 +158,7 @@ object YouTubeParser {
                 ?: throw IllegalArgumentException("streamingData is missing")
 
             val streams = mutableListOf<MediaStream>()
+            val transformFailures = mutableListOf<String>()
             val formatGroups = listOf(
                 (streamingData["formats"]?.jsonArray.orEmpty()) to false,
                 (streamingData["adaptiveFormats"]?.jsonArray.orEmpty()) to true
@@ -165,42 +166,51 @@ object YouTubeParser {
 
             for ((formats, isAdaptive) in formatGroups) {
                 for (element in formats) {
-                    val format = element.jsonObject
-                    val directUrl = format["url"]?.jsonPrimitive?.content
-                    val cipherValue = format["signatureCipher"]?.jsonPrimitive?.content
-                        ?: format["cipher"]?.jsonPrimitive?.content
-                    val cipher = cipherValue?.let(::parseCipherFields)
+                    try {
+                        val format = element.jsonObject
+                        val directUrl = format["url"]?.jsonPrimitive?.content
+                        val cipherValue = format["signatureCipher"]?.jsonPrimitive?.content
+                            ?: format["cipher"]?.jsonPrimitive?.content
+                        val cipher = cipherValue?.let(::parseCipherFields)
 
-                    var candidateUrl = directUrl ?: cipher?.url ?: continue
-                    val encryptedSignature = cipher?.encryptedSignature
-                    val signatureParameter = cipher?.parameterName
+                        var candidateUrl = directUrl ?: cipher?.url ?: continue
+                        val encryptedSignature = cipher?.encryptedSignature
+                        val signatureParameter = cipher?.parameterName
 
-                    // A precomputed signature must be applied before the n transformation,
-                    // because the player script may preserve and rewrite the full URL.
-                    if (cipher != null && encryptedSignature.isNullOrBlank()) {
-                        val plainSignature = cipher.signature ?: continue
-                        candidateUrl = appendSignature(
-                            candidateUrl,
-                            signatureParameter ?: "signature",
-                            plainSignature
-                        )
+                        if (cipher != null && encryptedSignature.isNullOrBlank()) {
+                            val plainSignature = cipher.signature ?: continue
+                            candidateUrl = appendSignature(
+                                candidateUrl,
+                                signatureParameter ?: "signature",
+                                plainSignature
+                            )
+                        }
+
+                        if (!encryptedSignature.isNullOrBlank() || containsNParameter(candidateUrl)) {
+                            candidateUrl = transformUrl(
+                                candidateUrl,
+                                signatureParameter.takeIf { !encryptedSignature.isNullOrBlank() },
+                                encryptedSignature
+                            )?.takeIf(String::isNotBlank)
+                                ?: throw IllegalArgumentException("Player transform returned an empty stream URL")
+                        }
+
+                        parseFormat(format, isAdaptive, candidateUrl)?.let(streams::add)
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        // A malformed or unsupported itag must not discard other playable formats.
+                        transformFailures += (error.message ?: error::class.simpleName ?: "format error")
                     }
-
-                    if (!encryptedSignature.isNullOrBlank() || containsNParameter(candidateUrl)) {
-                        candidateUrl = transformUrl(
-                            candidateUrl,
-                            signatureParameter.takeIf { !encryptedSignature.isNullOrBlank() },
-                            encryptedSignature
-                        )?.takeIf(String::isNotBlank)
-                            ?: throw IllegalArgumentException("YouTube player did not resolve a stream URL")
-                    }
-
-                    parseFormat(format, isAdaptive, candidateUrl)?.let(streams::add)
                 }
             }
 
             if (streams.isEmpty()) {
-                throw IllegalArgumentException("No playable media streams found after YouTube URL transformation")
+                val detail = transformFailures.distinct().take(4).joinToString("; ")
+                throw IllegalArgumentException(
+                    if (detail.isBlank()) "No playable media streams found in YouTube streamingData"
+                    else "No playable media streams found; format transforms failed: $detail"
+                )
             }
 
             val expiresAt = streams.firstNotNullOfOrNull { stream ->

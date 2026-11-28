@@ -14,7 +14,9 @@ internal data class YouTubePlayerScript(
     val playerId: String,
     val url: String,
     val signatureTimestamp: Long,
-    val functionName: String,
+    val signatureFunctionName: String?,
+    val signatureFunctionPrefix: String,
+    val throttlingFunctionName: String,
     val executableSource: String
 )
 
@@ -26,6 +28,16 @@ internal object YouTubePlayerScriptParser {
     // Current player builds may wrap URL handling in their own URL-like object.
     private val transformFunctionRegex = Regex(
         """(?:function\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\([^)]*\)\s*\{|(?:var\s+|let\s+|const\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s*)?function\s*\([^)]*\)\s*\{|(?:var\s+|let\s+|const\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s*)?\([^)]*\)\s*=>\s*\{)"""
+    )
+    // Signature deobfuscation and n throttling use different player functions.
+    // These patterns follow NewPipe's independent signature-function discovery.
+    private val signatureFunctionPatterns = listOf(
+        Regex("""\b[A-Za-z0-9_$]+&&\([A-Za-z0-9_$]+=([A-Za-z0-9_$]{2,})\((\d+,)decodeURIComponent\([A-Za-z0-9_$]+\)\)"""),
+        Regex("""\b[A-Za-z0-9_$]+&&\([A-Za-z0-9_$]+=([A-Za-z0-9_$]{2,})\(decodeURIComponent\([A-Za-z0-9_$]+\)\)"""),
+        Regex("""\bm=([A-Za-z0-9_$]{2,})\(decodeURIComponent\(h\.s\)\)"""),
+        Regex("""\bc&&\(c=([A-Za-z0-9_$]{2,})\(decodeURIComponent\(c\)\)"""),
+        Regex("""(?:\b|[^A-Za-z0-9$])([A-Za-z0-9_$]{2,})\s*=\s*function\(\s*a\s*\)\s*\{\s*a\s*=\s*a\.split\(["]["]\)"""),
+        Regex("""([A-Za-z0-9_$]+)\s*=\s*function\((\w+)\)\{\s*\2=\s*\2\.split\(["]["]\)\s*;""")
     )
     private val markerRegex = Regex("""\.set\s*\(\s*["']alr["']\s*,\s*["']yes["']\s*\)""")
     private val wrapperEndRegex = Regex("""\}\s*\)\s*\(\s*_yt_player\s*\)\s*;?""")
@@ -83,6 +95,19 @@ internal object YouTubePlayerScriptParser {
         timestampRegex.find(playerScript)?.groupValues?.get(1)?.toLongOrNull()
             ?: throw IllegalArgumentException("YouTube player script did not expose signatureTimestamp")
 
+    data class SignatureFunction(val name: String, val prefix: String)
+
+    fun signatureFunction(playerScript: String): SignatureFunction? {
+        for (pattern in signatureFunctionPatterns) {
+            val match = pattern.find(playerScript) ?: continue
+            val name = match.groupValues.getOrNull(1).orEmpty()
+            if (!name.matches(Regex("[A-Za-z_$][A-Za-z0-9_$]*"))) continue
+            val prefix = match.groupValues.getOrNull(2).orEmpty()
+            return SignatureFunction(name, prefix)
+        }
+        return null
+    }
+
     fun transformFunctionName(playerScript: String): String? {
         for (candidate in transformFunctionRegex.findAll(playerScript)) {
             val openingBrace = candidate.range.last
@@ -99,17 +124,37 @@ internal object YouTubePlayerScriptParser {
         return null
     }
 
-    fun addTransformBridge(playerScript: String, functionName: String): String {
-        require(functionName.matches(Regex("[A-Za-z_$][A-Za-z0-9_$]*"))) {
-            "Invalid player transform function name"
+    fun addTransformBridge(
+        playerScript: String,
+        signatureFunctionName: String?,
+        signatureFunctionPrefix: String,
+        throttlingFunctionName: String
+    ): String {
+        require(throttlingFunctionName.matches(Regex("[A-Za-z_$][A-Za-z0-9_$]*"))) {
+            "Invalid player throttling function name"
         }
         val closing = wrapperEndRegex.findAll(playerScript).lastOrNull()
             ?: throw IllegalArgumentException("YouTube player script wrapper was not recognized")
-
+        val signatureBridge = if (signatureFunctionName != null) """
+            window.__lynoxTransformSignature = function(streamUrl, signatureParameter, encryptedSignature) {
+                const decoded = $signatureFunctionName($signatureFunctionPrefix + encryptedSignature);
+                if (typeof decoded !== "string" || !decoded) {
+                    throw new Error("YouTube signature function returned an empty value");
+                }
+                const target = new URL(streamUrl);
+                target.searchParams.set(signatureParameter || "signature", decoded);
+                return target.toString();
+            };
+        """.trimIndent() else """
+            window.__lynoxTransformSignature = function() {
+                throw new Error("YouTube signature deobfuscation function was not found");
+            };
+        """.trimIndent()
         val bridge = """
-            window.__lynoxApplyPlayerTransform = function(playerUrl) {
+            // Independent signature and throttling transforms, as in NewPipe's player manager.
+            window.__lynoxApplyThrottlingTransform = function(playerUrl) {
                 if (!playerUrl || typeof playerUrl !== "object") {
-                    throw new Error("YouTube player helper did not return a URL object");
+                    throw new Error("YouTube throttling helper did not return a URL object");
                 }
                 const prototype = Object.getPrototypeOf(playerUrl);
                 const methods = Object.keys(prototype).concat(Object.getOwnPropertyNames(prototype));
@@ -122,44 +167,24 @@ internal object YouTubePlayerScriptParser {
                         return;
                     }
                 }
-                throw new Error("YouTube player transform method was not found");
+                throw new Error("YouTube throttling transform method was not found");
             };
-
-            // Resolve signatureCipher's encrypted "s" value. This operation
-            // deliberately does not handle the throttling parameter.
-            window.__lynoxTransformSignature = function(streamUrl, signatureParameter, encryptedSignature) {
-                const playerUrl = $functionName(
-                    streamUrl,
-                    signatureParameter || "s",
-                    encryptedSignature || undefined
-                );
-                window.__lynoxApplyPlayerTransform(playerUrl);
-                return playerUrl.toString();
-            };
-
-            // Resolve n independently, following the player's URL helper path.
+            $signatureBridge
             window.__lynoxTransformThrottling = function(streamUrl) {
                 const originalUrl = new URL(streamUrl);
                 const encryptedN = originalUrl.searchParams.get("n");
                 if (!encryptedN) return originalUrl.toString();
-
-                const playerUrl = $functionName(
-                    "https://www.youtube.com/",
-                    "s",
-                    undefined
-                );
+                const playerUrl = $throttlingFunctionName("https://www.youtube.com/", "s", undefined);
                 playerUrl.set("n", encryptedN);
-                window.__lynoxApplyPlayerTransform(playerUrl);
-
-                const resolvedN = playerUrl.get("n");
-                if (!resolvedN || resolvedN === encryptedN) {
+                window.__lynoxApplyThrottlingTransform(playerUrl);
+                const decodedN = playerUrl.get("n");
+                if (!decodedN || decodedN === encryptedN) {
                     throw new Error("YouTube throttling parameter was not transformed");
                 }
-                originalUrl.searchParams.set("n", resolvedN);
+                originalUrl.searchParams.set("n", decodedN);
                 return originalUrl.toString();
             };
         """.trimIndent()
-
         return buildString(playerScript.length + bridge.length + 2) {
             append(playerScript, 0, closing.range.first)
             append('\n')
@@ -168,6 +193,10 @@ internal object YouTubePlayerScriptParser {
             append(playerScript.substring(closing.range.first))
         }
     }
+
+    /** Backwards-compatible test/helper overload; production supplies both functions. */
+    fun addTransformBridge(playerScript: String, functionName: String): String =
+        addTransformBridge(playerScript, null, "", functionName)
 
     fun signatureInvocation(url: String, signatureParameter: String, encryptedSignature: String): String =
         "JSON.stringify(window.__lynoxTransformSignature(" +

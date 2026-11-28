@@ -327,6 +327,69 @@ class YouTubeExtractorTest {
     }
 
     @Test
+    fun playerScriptParserFindsSignatureAndThrottlingFunctionsIndependently() {
+        val playerScript = """
+            var _yt_player={};(function(g){
+              var window=this;
+              var decode=function(a){a=a.split("");a.reverse();return a.join("");};
+              var QO=function(a,b,c){
+                var result=createPlayerUrl(a,b,c);
+                result.set("alr","yes");
+                g&&result.toString();
+                return result;
+              };
+              var signatureTimestamp=654321;
+              m=decode(decodeURIComponent(h.s));
+            })(_yt_player);
+        """.trimIndent()
+
+        assertEquals("decode", YouTubePlayerScriptParser.signatureFunction(playerScript)?.name)
+        assertEquals("QO", YouTubePlayerScriptParser.transformFunctionName(playerScript))
+        val bridged = YouTubePlayerScriptParser.addTransformBridge(
+            playerScript,
+            "decode",
+            "",
+            "QO"
+        )
+        assertTrue(bridged.contains("window.__lynoxTransformSignature"))
+        assertTrue(bridged.contains("window.__lynoxTransformThrottling"))
+        assertTrue(bridged.contains("decode(encryptedSignature)"))
+        assertTrue(bridged.contains("QO("))
+    }
+
+    @Test
+    fun parserSkipsAnUnsupportedFormatAndKeepsOtherPlayableFormats() = runTest {
+        val response = """
+            {
+              "videoDetails": {"title": "Partial formats"},
+              "streamingData": {
+                "adaptiveFormats": [
+                  {
+                    "signatureCipher": "url=https%3A%2F%2Fexample.com%2Fbad.m4a&sp=sig&s=bad-signature",
+                    "mimeType": "audio/mp4",
+                    "bitrate": 64000
+                  },
+                  {
+                    "url": "https://example.com/good.m4a",
+                    "mimeType": "audio/mp4",
+                    "bitrate": 128000
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val result = YouTubeParser.parsePlayerResponseWithTransform(
+            response,
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+        ) { _, _, _ -> error("Unsupported signature transform") }
+
+        assertTrue(result.isSuccess)
+        assertEquals(1, result.getOrThrow().streams.size)
+        assertTrue(result.getOrThrow().streams.single().url.endsWith("/good.m4a"))
+    }
+
+    @Test
     fun testYouTubeMediaResolverWithMockClient() = runTest {
         val mockClient = object : ManifestHttpClient {
             override suspend fun get(request: ManifestHttpRequest): ManifestHttpResponse {
