@@ -47,15 +47,17 @@ La meta es disponer de un core neutral y adaptadores independientes por fuente. 
 
 ### Validación CI más reciente
 
-Commit fab766fae5f04ecf33041bc9795717e9c7200b06 — GitHub Actions run [46141120866](https://github.com/anonymous-01-ghost/Lynox-Engine/actions/runs/46141120866): **SUCCESS**.
+Commit `aef9495a172d81b7683a753737f7f8b90bfd4b9f` — GitHub Actions run [46168648874](https://github.com/anonymous-01-ghost/Lynox-Engine/actions/runs/46168648874): **SUCCESS**.
 
 - JVM tests: success.
-- Android compile: success.
-- Desktop JVM compile: success.
+- Android library assembly: success.
+- Desktop JVM compilation: success.
 - Maven publications validation: success.
-- iOS device/simulator XCFramework build and upload: success.
+- iOS device/simulator XCFramework build: success.
 
-Este resultado valida la compilación y los tests automatizados configurados; no equivale a validación de reproducción en dispositivos físicos.
+El workflow se corrigió para usar el Gradle Wrapper 9.9.2, marcarlo ejecutable en ambos jobs y ejecutar `:lynox-engine:assemble` para el target Android KMP. La actualización posterior de documentación está en validación en el run [46169288448](https://github.com/anonymous-01-ghost/Lynox-Engine/actions/runs/46169288448).
+
+Esta validación confirma los jobs de CI, no la reproducción en dispositivos físicos ni la sustitución del proveedor YouTube de LynoxMusic.
 
 ## Pendiente para llegar al producto
 
