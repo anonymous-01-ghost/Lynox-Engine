@@ -47,6 +47,8 @@ jobs:
           distribution: temurin
           java-version: "25"
       - uses: gradle/actions/setup-gradle@v4
+      - name: Make Gradle wrapper executable
+        run: chmod +x gradlew
       - name: Assemble release XCFramework (device + simulators)
         run: ./gradlew :lynox-engine:assembleLynoxEngineReleaseXCFramework
       - name: Upload release XCFramework
