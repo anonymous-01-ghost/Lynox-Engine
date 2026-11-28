@@ -62,6 +62,7 @@ class YouTubeExtractorTest {
             "https://www.youtube.com/",
             resolved.streams[1].httpHeaders["Referer"]
         )
+        assertEquals(YOUTUBE_STREAM_USER_AGENT, resolved.streams[1].httpHeaders["User-Agent"])
     }
 
     @Test
