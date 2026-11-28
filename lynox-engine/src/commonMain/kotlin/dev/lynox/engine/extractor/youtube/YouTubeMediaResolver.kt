@@ -23,6 +23,8 @@ class YouTubeMediaResolver(
     private val playerHeaders = defaultHeaders - "Content-Type"
     private var cachedPlayerScript: YouTubePlayerScript? = null
     private var cachedClientVersion: String? = null
+    // NewPipe-style per-player n cache: identical throttling tokens are decoded once.
+    private val cachedThrottlingParameters = mutableMapOf<String, String>()
 
     override suspend fun resolve(sourceUrl: String): EngineResult<ResolvedMedia> {
         val videoId = YouTubeParser.extractVideoId(sourceUrl)
@@ -99,10 +101,32 @@ class YouTubeMediaResolver(
                     ).takeIf(String::isNotBlank)
                 },
                 transformThrottlingUrl = { url ->
-                    playerScriptExecutor.execute(
-                        script.executableSource,
-                        YouTubePlayerScriptParser.throttlingInvocation(url)
-                    ).takeIf(String::isNotBlank)
+                    val nMatch = Regex("[?&]n=([^&]+)").find(url)
+                    if (nMatch == null) {
+                        url
+                    } else {
+                        val obfuscatedN = nMatch.groupValues[1]
+                        val cachedN = cachedThrottlingParameters[obfuscatedN]
+                        if (cachedN != null) {
+                            url.replaceRange(
+                                nMatch.range,
+                                nMatch.value.substringBefore("n=") + "n=" + cachedN
+                            )
+                        } else {
+                            val transformed = playerScriptExecutor.execute(
+                                script.executableSource,
+                                YouTubePlayerScriptParser.throttlingInvocation(url)
+                            ).takeIf(String::isNotBlank)
+                                ?: throw IllegalStateException("YouTube throttling transform returned an empty URL")
+                            val decodedN = Regex("[?&]n=([^&]+)").find(transformed)?.groupValues?.get(1)
+                                ?: throw IllegalStateException("YouTube throttling transform removed the n parameter")
+                            if (decodedN == obfuscatedN) {
+                                throw IllegalStateException("YouTube throttling parameter was not transformed")
+                            }
+                            cachedThrottlingParameters[obfuscatedN] = decodedN
+                            transformed
+                        }
+                    }
                 }
             )
         } else {
