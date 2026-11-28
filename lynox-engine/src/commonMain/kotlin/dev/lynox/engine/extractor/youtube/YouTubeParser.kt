@@ -154,7 +154,7 @@ object YouTubeParser {
                     if (!encryptedSignature.isNullOrBlank() || containsNParameter(candidateUrl)) {
                         candidateUrl = transformUrl(
                             candidateUrl,
-                            signatureParameter,
+                            signatureParameter.takeIf { !encryptedSignature.isNullOrBlank() },
                             encryptedSignature
                         )?.takeIf(String::isNotBlank)
                             ?: throw IllegalArgumentException("YouTube player did not resolve a stream URL")
