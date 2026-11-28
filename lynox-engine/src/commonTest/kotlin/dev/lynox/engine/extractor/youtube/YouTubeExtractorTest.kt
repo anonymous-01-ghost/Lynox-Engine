@@ -446,6 +446,79 @@ class YouTubeExtractorTest {
     }
 
     @Test
+    fun resolverFallsBackToEmbeddedPageWhenIframeApiDoesNotExposePlayerVersion() = runTest {
+        val requests = mutableListOf<ManifestHttpRequest>()
+        val mockClient = object : ManifestHttpClient {
+            override suspend fun get(request: ManifestHttpRequest): ManifestHttpResponse {
+                requests += request
+                return when (request.url) {
+                    "https://www.youtube.com/iframe_api" -> ManifestHttpResponse(
+                        statusCode = 200,
+                        body = "iframe api without a player path"
+                    )
+                    "https://www.youtube.com/embed/dQw4w9WgXcQ" -> ManifestHttpResponse(
+                        statusCode = 200,
+                        body = """<script>var ytcfg={"jsUrl":"/s/player/efgh5678/player_ias.vflset/en_GB/base.js"};</script>"""
+                    )
+                    "https://www.youtube.com/s/player/efgh5678/player_ias.vflset/en_GB/base.js" ->
+                        ManifestHttpResponse(
+                            statusCode = 200,
+                            body = """
+                                var _yt_player={};(function(g){
+                                  var QO=function(a,b,c){
+                                    var result=createPlayerUrl(a,b,c);
+                                    result.set("alr","yes");
+                                    g&&result.toString();
+                                    return result;
+                                  };
+                                  var signatureTimestamp=123987;
+                                })(_yt_player);
+                            """.trimIndent()
+                        )
+                    "https://www.youtube.com/" -> ManifestHttpResponse(
+                        statusCode = 200,
+                        body = """window.ytcfg.set({"INNERTUBE_CLIENT_VERSION":"2.20261128.01.00"});"""
+                    )
+                    "https://www.youtube.com/youtubei/v1/player" -> ManifestHttpResponse(
+                        statusCode = 200,
+                        body = """
+                            {
+                              "videoDetails": {"title": "Embed fallback audio"},
+                              "streamingData": {
+                                "adaptiveFormats": [{
+                                  "url": "https://example.com/audio.m4a",
+                                  "mimeType": "audio/mp4",
+                                  "bitrate": 128000
+                                }]
+                              }
+                            }
+                        """.trimIndent()
+                    )
+                    else -> ManifestHttpResponse(statusCode = 404, body = "")
+                }
+            }
+        }
+        val executor = object : YouTubePlayerScriptExecutor {
+            override suspend fun execute(playerScript: String, expression: String): String =
+                error("No transform should be needed for this direct URL")
+        }
+
+        val result = YouTubeMediaResolver(mockClient, playerScriptExecutor = executor)
+            .resolve("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+
+        assertTrue(result is EngineResult.Success)
+        assertEquals("Embed fallback audio", result.value.title)
+        assertTrue(requests.any { it.url == "https://www.youtube.com/embed/dQw4w9WgXcQ" })
+        assertTrue(
+            requests.any {
+                it.url == "https://www.youtube.com/s/player/efgh5678/player_ias.vflset/en_GB/base.js"
+            }
+        )
+        val playerRequest = requests.single { it.url == "https://www.youtube.com/youtubei/v1/player" }
+        assertTrue(playerRequest.body.orEmpty().contains("123987"))
+    }
+
+    @Test
     fun testYouTubeSearchProviderWithMockClient() = runTest {
         val mockClient = object : ManifestHttpClient {
             override suspend fun get(request: ManifestHttpRequest): ManifestHttpResponse {
