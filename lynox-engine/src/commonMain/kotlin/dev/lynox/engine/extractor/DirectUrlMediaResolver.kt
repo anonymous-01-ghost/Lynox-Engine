@@ -55,7 +55,45 @@ class DirectUrlMediaResolver : MediaResolver {
             .substringBefore('/')
             .substringBefore('?')
             .substringBefore('#')
-        return authority.isNotBlank() && !authority.any(Char::isWhitespace)
+        return isValidAuthority(authority)
+    }
+
+    private fun isValidAuthority(authority: String): Boolean {
+        if (authority.isBlank() || authority.any { it.isWhitespace() || it == '@' || it == '\\\\' }) {
+            return false
+        }
+
+        val host: String
+        val port: String?
+        if (authority.startsWith("[")) {
+            val closingBracket = authority.indexOf(']')
+            if (closingBracket <= 1) return false
+            host = authority.substring(1, closingBracket)
+            val suffix = authority.substring(closingBracket + 1)
+            if (suffix.isNotEmpty() && !suffix.startsWith(":")) return false
+            port = suffix.takeIf { it.isNotEmpty() }?.drop(1)
+            if (host.count { it == ':' } < 2 ||
+                host.any { !(it.isDigit() || it.lowercaseChar() in 'a'..'f' || it == ':' || it == '.') }
+            ) return false
+        } else {
+            val separator = authority.lastIndexOf(':')
+            if (separator >= 0 && authority.indexOf(':') != separator) return false
+            host = if (separator >= 0) authority.substring(0, separator) else authority
+            port = if (separator >= 0) authority.substring(separator + 1) else null
+            if (host.isBlank() || host.startsWith('.') || host.endsWith('.') || ".." in host ||
+                host.any { !(it.isLetterOrDigit() || it == '-' || it == '.') }
+            ) return false
+            if (host.split('.').any { label ->
+                    label.isEmpty() || label.startsWith('-') || label.endsWith('-')
+                }
+            ) return false
+        }
+
+        if (port != null) {
+            val number = port.toIntOrNull() ?: return false
+            if (number !in 1..65535) return false
+        }
+        return host.isNotBlank()
     }
 
     private data class MediaType(
