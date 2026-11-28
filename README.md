@@ -1,64 +1,62 @@
 # Lynox Engine
 
-Lynox Engine is an independent Kotlin Multiplatform media-extraction library project for Android, iOS and JVM desktop. Applications integrate it directly as a dependency. It does not require a Lynox-hosted server, Google Cloud project, YouTube Data API key, or AI token.
+Lynox Engine is an independent Kotlin Multiplatform library for media search, metadata, catalogs, and media-source resolution. It targets Android, iOS, and JVM desktop.
 
-> **Status: extraction foundation in development.** The repository was previously misdirected toward YouTube Data API search and metadata. Those adapters have been removed from the core. The source-resolver contract is now integrated, but a production source adapter and real-device playback validation are still pending.
+## Project status
 
-## Product objective
+The multiplatform library and its provider-neutral API are implemented. The Android library, JVM target, and iOS XCFramework are built independently by GitHub Actions.
 
-Build Lynox-owned extraction infrastructure for LynoxMusic and other applications, without requiring NewPipe Extractor or another third-party extractor at runtime.
+**Source integrations are separate from the engine core.** The core does not include NewPipe, YouTube scraping, a hosted backend, Google Cloud credentials, a YouTube Data API key, or AI tokens. Search, metadata, catalog, and source-resolution behavior is supplied through injected provider interfaces. A configured interface is not itself a working provider: each source integration must be implemented and validated separately.
 
-Targets:
-- Android — Kotlin / AAR.
-- iOS — Kotlin/Native XCFramework, callable from Swift through a stable wrapper.
-- PC — Kotlin/JVM JAR.
+LynoxMusic currently supplies its YouTube search and metadata provider through NewPipe Extractor. Therefore, the app's YouTube integration has not yet been replaced by an independent Lynox source adapter. Do not remove that working adapter until a permitted replacement and playback path have been implemented and tested.
 
 ## Architecture
 
-- **Core:** provider-neutral models, typed results, validation and lifecycle.
-- **Extractor contract:** source URL to normalized media metadata and available renditions.
-- **Source adapters:** separate implementations per source, isolated from the core.
-- **Platform integration:** platform HTTP clients and playback hand-off; no mandatory hosted backend.
+- **Core API:** provider-neutral models, typed results, request validation, and in-memory caching.
+- **Search and metadata:** injected `SearchProvider` and `MetadataProvider` contracts.
+- **Catalog:** injected channel and playlist provider contract.
+- **Media resolution:** injected `MediaResolver`, normalized media/rendition models, and stream selection.
+- **Platform clients:** platform-specific networking and media capabilities kept outside the common core.
 
-The core exposes MediaResolver through LynoxEngine.resolveMedia(). DirectUrlMediaResolver handles direct media-file URLs only; it does not parse service pages or discover streams. A source-specific adapter is still required for each service.
+`DirectUrlMediaResolver` recognizes publicly accessible direct media-file URLs with supported extensions. It does not crawl service pages, discover hidden stream URLs, or bypass access controls. A service-specific adapter is required for service pages and catalogs.
 
-## Current repository contents
+The project does not implement DRM circumvention, authentication or paywall bypass, private credential use, or evasion of service restrictions. Use source integrations and playback methods permitted by each service.
 
-- Kotlin Multiplatform targets for Android, iOS and JVM.
-- Provider-neutral search, metadata and catalog contracts.
-- MediaResolver, ResolvedMedia, MediaStream and MediaStreamKind.
-- DirectUrlMediaResolver for publicly accessible direct media-file URLs with recognized extensions; it classifies URLs without making network requests.
-- MediaStreamSelector for choosing audio/video renditions by quality, bandwidth, default preference and optional limits.
-- Common tests for direct URL resolution and rendition selection.
-- In-memory cache for metadata/catalog responses.
-- Typed engine results and errors with a transport-neutral core.
+## Supported targets
 
-## Technical boundary
+- Android library (Kotlin Multiplatform Android target; minimum SDK 23).
+- iOS device and simulator XCFramework targets.
+- JVM desktop.
 
-The YouTube Data API returns search results and metadata, not raw audio/video streams, so it is not an extractor. Its adapter code has been removed from this core project. The core has no Google Cloud API-key or quota requirement.
-
-Every source adapter must use access methods permitted for that source. The project will not implement DRM circumvention, access-control bypass, private credential use, or evasion of service restrictions. For YouTube playback, use supported playback integrations. The generic resolver contract does not itself authorize direct extraction of YouTube media.
+The iOS framework is named `LynoxEngine`.
 
 ## Build
 
-Requirements: JDK 17, Gradle 8.14.3, Android SDK for Android tasks, and macOS/Xcode for iOS tasks. A Gradle Wrapper is not yet committed.
+Use the committed Gradle Wrapper and a compatible JDK. Android builds require the Android SDK. iOS framework builds require macOS and Xcode.
 
-    gradle :lynox-engine:jvmTest
-    gradle :lynox-engine:compileKotlinJvm
-    gradle :lynox-engine:compileDebugKotlinAndroid
+From the repository root:
+
+```bash
+./gradlew :lynox-engine:jvmTest
+./gradlew :lynox-engine:assemble
+./gradlew :lynox-engine:compileKotlinJvm
+./gradlew :lynox-engine:publishAllPublicationsToBuildDirectoryRepository -PVERSION_NAME=0.1.0-validation
+```
 
 On macOS:
 
-    gradle :lynox-engine:assembleLynoxEngineReleaseXCFramework
+```bash
+./gradlew :lynox-engine:assembleLynoxEngineReleaseXCFramework
+```
+
+GitHub Actions runs the JVM tests, Android assembly, desktop JVM compilation, Maven publication validation, and iOS XCFramework assembly. A configured workflow or queued run is not evidence of success; check the completed run and each job.
 
 ## Documentation
 
-- Architecture: docs/ARCHITECTURE.md
-- Public API: docs/API.md
-- Integration: docs/INTEGRATION.md
-- LynoxMusic migration target: docs/LYNOXMUSIC_MIGRATION.md
-- Platform support: docs/PLATFORM_SUPPORT.md
-- Compliance: docs/COMPLIANCE.md
-- License decision: LICENSE_SELECTION.md
-
-Do not treat a queued CI run or a configured Gradle task as a successful build.
+- `docs/ARCHITECTURE.md` — architecture and module boundaries.
+- `docs/API.md` — public API.
+- `docs/INTEGRATION.md` — application integration.
+- `docs/LYNOXMUSIC_MIGRATION.md` — migration plan for LynoxMusic.
+- `docs/PLATFORM_SUPPORT.md` — platform support.
+- `docs/COMPLIANCE.md` — source and access constraints.
+- `docs/PUBLISHING.md` — publication workflow.
