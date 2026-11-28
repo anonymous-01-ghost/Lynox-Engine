@@ -36,6 +36,8 @@ jobs:
         run: ./gradlew :lynox-engine:compileKotlinJvm
       - name: Validate Maven publications
         run: ./gradlew :lynox-engine:publishAllPublicationsToBuildDirectoryRepository -PVERSION_NAME=0.1.0-validation
+      - name: Validate JitPack Android publications
+        run: ./gradlew :lynox-engine:publishKotlinMultiplatformPublicationToMavenLocal :lynox-engine:publishAndroidPublicationToMavenLocal
 
   ios:
     name: iOS frameworks
