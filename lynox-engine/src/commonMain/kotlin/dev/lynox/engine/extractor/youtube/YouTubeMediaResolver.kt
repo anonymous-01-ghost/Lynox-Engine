@@ -6,7 +6,15 @@ import dev.lynox.engine.extractor.MediaResolver
 import dev.lynox.engine.extractor.ResolvedMedia
 import dev.lynox.engine.model.EngineError
 import dev.lynox.engine.model.EngineResult
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
+/**
+ * YouTube playback resolver following NewPipe's current extraction flow:
+ * VisionOS InnerTube player response first, then independent on-demand
+ * signature and n-parameter deobfuscation using the player base.js.
+ */
 class YouTubeMediaResolver(
     private val httpClient: ManifestHttpClient,
     private val maxResponseChars: Int = 2_000_000,
@@ -14,124 +22,115 @@ class YouTubeMediaResolver(
     private val playerScriptExecutor: YouTubePlayerScriptExecutor? = null
 ) : MediaResolver {
 
-    private val defaultHeaders = mapOf(
-        "User-Agent" to YOUTUBE_STREAM_USER_AGENT,
-        "Accept" to "application/json, text/plain, */*",
-        "Accept-Language" to "en-US,en;q=0.9",
+    private val visionOsUserAgent =
+        "com.google.visionos.youtube/1.04(RealityDevice17,1; U; CPU visionOS 26_6_0 like Mac OS X; US)"
+    private val visionOsHeaders = mapOf(
+        "User-Agent" to visionOsUserAgent,
+        "X-Goog-Api-Format-Version" to "2",
+        "Accept" to "application/json",
         "Content-Type" to "application/json"
     )
-    private val playerHeaders = defaultHeaders - "Content-Type"
+
     private var cachedPlayerScript: YouTubePlayerScript? = null
-    private var cachedClientVersion: String? = null
-    // NewPipe-style per-player n cache: identical throttling tokens are decoded once.
     private val cachedThrottlingParameters = mutableMapOf<String, String>()
 
     override suspend fun resolve(sourceUrl: String): EngineResult<ResolvedMedia> {
         val videoId = YouTubeParser.extractVideoId(sourceUrl)
             ?: return EngineResult.Failure(EngineError.InvalidRequest("Invalid YouTube URL or video ID"))
 
-        val script = if (playerScriptExecutor != null) {
-            try {
-                loadPlayerScript(videoId)
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                return EngineResult.Failure(
-                    EngineError.ProviderFailure(
-                        "PLAYER_SCRIPT_ERROR",
-                        error.message ?: "Could not prepare YouTube player transforms"
-                    )
-                )
-            }
-        } else {
-            null
-        }
-
-        val clientVersion = if (script != null) {
-            try {
-                loadClientVersion()
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                return EngineResult.Failure(
-                    EngineError.ProviderFailure(
-                        "CLIENT_CONFIG_ERROR",
-                        error.message ?: "Could not load YouTube's current client version"
-                    )
-                )
-            }
-        } else {
-            DEFAULT_CLIENT_VERSION
-        }
-        val requestBody = buildPlayerRequestBody(videoId, script?.signatureTimestamp, clientVersion)
-        val response = try {
-            httpClient.get(
-                ManifestHttpRequest(
-                    url = "https://www.youtube.com/youtubei/v1/player",
-                    maxResponseChars = maxResponseChars,
-                    timeoutMillis = timeoutMillis,
-                    headers = defaultHeaders,
-                    method = "POST",
-                    body = requestBody
-                )
-            )
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            return EngineResult.Failure(EngineError.Network(e.message))
-        }
-
-        if (response.statusCode != 200) {
+        val contentPlaybackNonce = randomToken(16)
+        val visitorData = try {
+            loadVisionOsVisitorData()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
             return EngineResult.Failure(
                 EngineError.ProviderFailure(
-                    "HTTP_" + response.statusCode,
-                    "YouTube player API request failed with status " + response.statusCode
+                    "VISITOR_DATA_ERROR",
+                    error.message ?: "Could not obtain YouTube visitorData"
                 )
             )
         }
 
-        val parseResult = if (script != null && playerScriptExecutor != null) {
-            YouTubeParser.parsePlayerResponseWithTransforms(
-                response.body,
-                sourceUrl,
-                transformSignatureUrl = { url, parameter, signature ->
-                    playerScriptExecutor.execute(
-                        script.executableSource,
-                        YouTubePlayerScriptParser.signatureInvocation(url, parameter, signature)
-                    ).takeIf(String::isNotBlank)
-                },
-                transformThrottlingUrl = { url ->
-                    val nMatch = Regex("[?&]n=([^&]+)").find(url)
-                    if (nMatch == null) {
-                        url
-                    } else {
-                        val obfuscatedN = nMatch.groupValues[1]
-                        val cachedN = cachedThrottlingParameters[obfuscatedN]
-                        if (cachedN != null) {
-                            url.replaceRange(
-                                nMatch.range,
-                                nMatch.value.substringBefore("n=") + "n=" + cachedN
-                            )
-                        } else {
-                            val transformed = playerScriptExecutor.execute(
-                                script.executableSource,
-                                YouTubePlayerScriptParser.throttlingInvocation(url)
-                            ).takeIf(String::isNotBlank)
-                                ?: throw IllegalStateException("YouTube throttling transform returned an empty URL")
-                            val decodedN = Regex("[?&]n=([^&]+)").find(transformed)?.groupValues?.get(1)
-                                ?: throw IllegalStateException("YouTube throttling transform removed the n parameter")
-                            if (decodedN == obfuscatedN) {
-                                throw IllegalStateException("YouTube throttling parameter was not transformed")
-                            }
-                            cachedThrottlingParameters[obfuscatedN] = decodedN
-                            transformed
-                        }
-                    }
-                }
+        val playerResponse = try {
+            httpClient.get(
+                ManifestHttpRequest(
+                    url = "https://youtubei.googleapis.com/youtubei/v1/player" +
+                        "?prettyPrint=false&t=${randomToken(12)}&id=${videoId}",
+                    maxResponseChars = maxResponseChars,
+                    timeoutMillis = timeoutMillis,
+                    headers = visionOsHeaders,
+                    method = "POST",
+                    body = buildVisionOsPlayerRequestBody(videoId, visitorData, contentPlaybackNonce)
+                )
             )
-        } else {
-            YouTubeParser.parsePlayerResponse(response.body, sourceUrl)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            return EngineResult.Failure(EngineError.Network(error.message))
         }
+
+        if (playerResponse.statusCode != 200) {
+            return EngineResult.Failure(
+                EngineError.ProviderFailure(
+                    "HTTP_${playerResponse.statusCode}",
+                    "YouTube VisionOS player request failed with status ${playerResponse.statusCode}"
+                )
+            )
+        }
+
+        var scriptForResponse: YouTubePlayerScript? = null
+        suspend fun playerScript(): YouTubePlayerScript {
+            scriptForResponse?.let { return it }
+            val loaded = loadPlayerScript(videoId)
+            scriptForResponse = loaded
+            return loaded
+        }
+
+        val parseResult = YouTubeParser.parsePlayerResponseWithTransforms(
+            playerResponse.body,
+            sourceUrl,
+            transformSignatureUrl = { url, parameter, encryptedSignature ->
+                val executor = playerScriptExecutor
+                    ?: throw IllegalStateException("A JavaScript runtime is required to decode YouTube signatures")
+                val script = playerScript()
+                if (script.signatureFunction == null) {
+                    throw IllegalStateException("YouTube signature deobfuscation function was not found")
+                }
+                executor.execute(
+                    script.executableSource,
+                    YouTubePlayerScriptParser.signatureInvocation(url, parameter, encryptedSignature)
+                ).takeIf(String::isNotBlank)
+            },
+            transformThrottlingUrl = transform@ { url ->
+                val nMatch = Regex("[?&]n=([^&]+)").find(url) ?: return@transform url
+                val encryptedN = nMatch.groupValues[1]
+                val cachedN = cachedThrottlingParameters[encryptedN]
+                if (cachedN != null) {
+                    url.replaceRange(
+                        nMatch.range,
+                        nMatch.value.substringBefore("n=") + "n=" + cachedN
+                    )
+                } else {
+                    val executor = playerScriptExecutor
+                        ?: throw IllegalStateException("A JavaScript runtime is required to decode YouTube throttling parameters")
+                    val script = playerScript()
+                    val transformed = executor.execute(
+                        script.executableSource,
+                        YouTubePlayerScriptParser.throttlingInvocation(url)
+                    ).takeIf(String::isNotBlank)
+                        ?: throw IllegalStateException("YouTube throttling transform returned an empty URL")
+                    val decodedN = Regex("[?&]n=([^&]+)").find(transformed)?.groupValues?.get(1)
+                        ?: throw IllegalStateException("YouTube throttling transform removed the n parameter")
+                    if (decodedN == encryptedN) {
+                        throw IllegalStateException("YouTube throttling parameter was not transformed")
+                    }
+                    cachedThrottlingParameters[encryptedN] = decodedN
+                    transformed
+                }
+            },
+            contentPlaybackNonce = contentPlaybackNonce
+        )
 
         return parseResult.fold(
             onSuccess = { EngineResult.Success(it) },
@@ -146,28 +145,95 @@ class YouTubeMediaResolver(
         )
     }
 
-    private suspend fun loadClientVersion(): String {
-        cachedClientVersion?.let { return it }
-
+    private suspend fun loadVisionOsVisitorData(): String {
         val response = httpClient.get(
             ManifestHttpRequest(
-                url = "https://www.youtube.com/",
+                url = "https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false",
                 maxResponseChars = maxResponseChars,
                 timeoutMillis = timeoutMillis,
-                headers = playerHeaders
+                headers = visionOsHeaders,
+                method = "POST",
+                body = buildVisionOsContext(visitorData = null)
             )
         )
         if (response.statusCode !in 200..299) {
-            throw IllegalStateException("YouTube home page returned HTTP " + response.statusCode)
+            throw IllegalStateException("YouTube visitor_id request returned HTTP ${response.statusCode}")
         }
 
-        val version = Regex(
-            """INNERTUBE_CLIENT_VERSION["']?\s*:\s*["']([^"']+)["']"""
-        ).find(response.body)?.groupValues?.get(1)
-            ?: throw IllegalStateException("YouTube did not expose INNERTUBE_CLIENT_VERSION")
+        return runCatching {
+            Json.parseToJsonElement(response.body)
+                .jsonObject["responseContext"]!!.jsonObject["visitorData"]!!.jsonPrimitive.content
+        }.getOrNull()?.takeIf(String::isNotBlank)
+            ?: throw IllegalStateException("YouTube visitor_id response did not contain visitorData")
+    }
 
-        cachedClientVersion = version
-        return version
+    private fun buildVisionOsPlayerRequestBody(
+        videoId: String,
+        visitorData: String,
+        contentPlaybackNonce: String
+    ): String {
+        val context = buildVisionOsContext(visitorData)
+        return context.dropLast(1) + """,
+            "videoId": "${jsonEscape(videoId)}",
+            "cpn": "${jsonEscape(contentPlaybackNonce)}",
+            "contentCheckOk": true,
+            "racyCheckOk": true
+        }"""
+    }
+
+    private fun buildVisionOsContext(visitorData: String?): String {
+        val visitorField = visitorData?.let {
+            ",\n                  \"visitorData\": \"${jsonEscape(it)}\""
+        }.orEmpty()
+        return """
+            {
+              "context": {
+                "client": {
+                  "clientName": "VISIONOS",
+                  "clientVersion": "1.04",
+                  "clientScreen": "WATCH",
+                  "platform": "MOBILE"${visitorField},
+                  "deviceMake": "Apple",
+                  "deviceModel": "RealityDevice17,1",
+                  "osName": "visionOS",
+                  "osVersion": "26.6.0.23O770",
+                  "hl": "en",
+                  "gl": "US",
+                  "utcOffsetMinutes": 0
+                },
+                "request": {
+                  "internalExperimentFlags": [],
+                  "useSsl": true
+                },
+                "user": {
+                  "lockedSafetyMode": false
+                }
+              }
+            }
+        """.trimIndent()
+    }
+
+    private fun jsonEscape(value: String): String = buildString(value.length) {
+        value.forEach { char ->
+            when (char) {
+                '"' -> append("\\\\\"")
+                '\\\\' -> append("\\\\\\\\")
+                '\\n' -> append("\\\\n")
+                '\\r' -> append("\\\\r")
+                '\\t' -> append("\\\\t")
+                else -> if (char.code < 0x20) {
+                    append("\\\\u")
+                    append(char.code.toString(16).padStart(4, '0'))
+                } else append(char)
+            }
+        }
+    }
+
+    private fun randomToken(length: Int): String {
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+        return buildString(length) {
+            repeat(length) { append(alphabet[kotlin.random.Random.nextInt(alphabet.length)]) }
+        }
     }
 
     private suspend fun loadPlayerScript(videoId: String): YouTubePlayerScript {
@@ -295,36 +361,5 @@ class YouTubeMediaResolver(
         }
     }
 
-    private fun buildPlayerRequestBody(
-        videoId: String,
-        signatureTimestamp: Long?,
-        clientVersion: String
-    ): String {
-        val playbackContext = signatureTimestamp?.let {
-            """,
-                "playbackContext": {
-                    "contentPlaybackContext": {
-                        "signatureTimestamp": $it
-                    }
-                }"""
-        }.orEmpty()
 
-        return """
-            {
-                "context": {
-                    "client": {
-                        "clientName": "WEB",
-                        "clientVersion": "$clientVersion",
-                        "hl": "en",
-                        "gl": "US"
-                    }
-                },
-                "videoId": "$videoId"$playbackContext
-            }
-        """.trimIndent()
-    }
-
-    private companion object {
-        const val DEFAULT_CLIENT_VERSION = "2.20240101.01.00"
-    }
 }
