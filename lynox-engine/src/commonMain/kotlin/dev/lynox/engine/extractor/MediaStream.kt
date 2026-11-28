@@ -17,7 +17,9 @@ data class MediaStream(
     val isDefault: Boolean = false,
     val language: String? = null,
     val label: String? = null,
-    val isAutoselect: Boolean = false
+    val isAutoselect: Boolean = false,
+    /** HTTP headers required by the origin when requesting this rendition. */
+    val httpHeaders: Map<String, String> = emptyMap()
 )
 
 /** Media track category. */
