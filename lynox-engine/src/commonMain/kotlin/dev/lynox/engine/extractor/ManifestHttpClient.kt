@@ -123,7 +123,7 @@ class HlsManifestResolver(
 
     private fun isValidAuthority(authority: String): Boolean {
         if (authority.isBlank() || authority.any {
-                it.isWhitespace() || it == '@' || it == '\\\\'
+                it.isWhitespace() || it == '@' || it == '\\'
             }
         ) return false
 
