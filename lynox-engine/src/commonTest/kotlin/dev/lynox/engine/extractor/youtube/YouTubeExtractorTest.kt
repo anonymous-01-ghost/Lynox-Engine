@@ -446,47 +446,73 @@ class YouTubeExtractorTest {
     }
 
     @Test
-    fun testYouTubeMediaResolverWithMockClient() = runTest {
-        val mockClient = object : ManifestHttpClient {
-            override suspend fun get(request: ManifestHttpRequest): ManifestHttpResponse {
-                return ManifestHttpResponse(
-                    statusCode = 200,
-                    body = """
-                        {
-                            "videoDetails": {
-                                "videoId": "dQw4w9WgXcQ",
-                                "title": "Test Video",
-                                "lengthSeconds": "100"
-                            },
-                            "streamingData": {
-                                "formats": [
-                                    {
-                                        "url": "https://example.com/video.mp4",
-                                        "mimeType": "video/mp4",
-                                        "bitrate": 100000
-                                    }
-                                ]
-                            }
-                        }
-                    """.trimIndent()
-                )
-            }
-        }
-
-        val resolver = YouTubeMediaResolver(mockClient)
-        val result = resolver.resolve("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
-        assertTrue(result is EngineResult.Success)
-        assertEquals("Test Video", result.value.title)
-        assertEquals(1, result.value.streams.size)
-    }
-
-    @Test
-    fun resolverLoadsCurrentPlayerScriptClientVersionAndTransformsEncryptedStream() = runTest {
+    fun testYouTubeMediaResolverWithVisionOsClientAndVisitorData() = runTest {
         val requests = mutableListOf<ManifestHttpRequest>()
         val mockClient = object : ManifestHttpClient {
             override suspend fun get(request: ManifestHttpRequest): ManifestHttpResponse {
                 requests += request
                 return when {
+                    request.url.contains("/visitor_id?") -> ManifestHttpResponse(
+                        statusCode = 200,
+                        body = """{"responseContext":{"visitorData":"visitor-token"}}"""
+                    )
+                    request.url.contains("/youtubei/v1/player?") -> ManifestHttpResponse(
+                        statusCode = 200,
+                        body = """
+                            {
+                              "videoDetails": {
+                                "videoId": "dQw4w9WgXcQ",
+                                "title": "Test Video",
+                                "lengthSeconds": "100"
+                              },
+                              "streamingData": {
+                                "adaptiveFormats": [{
+                                  "url": "https://example.com/audio.m4a",
+                                  "mimeType": "audio/mp4",
+                                  "bitrate": 128000
+                                }]
+                              }
+                            }
+                        """.trimIndent()
+                    )
+                    else -> ManifestHttpResponse(statusCode = 404, body = "")
+                }
+            }
+        }
+
+        val resolver = YouTubeMediaResolver(mockClient)
+        val result = resolver.resolve("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+
+        assertTrue(result is EngineResult.Success)
+        assertEquals("Test Video", result.value.title)
+        assertEquals(1, result.value.streams.size)
+        assertTrue(result.value.streams.single().url.contains("&cpn="))
+
+        val visitorRequest = requests.single { it.url.contains("/visitor_id?") }
+        assertEquals("POST", visitorRequest.method)
+        assertTrue(visitorRequest.body.orEmpty().contains("VISIONOS"))
+        assertTrue(visitorRequest.body.orEmpty().contains("RealityDevice17,1"))
+
+        val playerRequest = requests.single { it.url.contains("/youtubei/v1/player?") }
+        assertTrue(playerRequest.url.startsWith("https://youtubei.googleapis.com/"))
+        assertTrue(playerRequest.url.contains("&t="))
+        assertTrue(playerRequest.body.orEmpty().contains(""""visitorData": "visitor-token""""))
+        assertTrue(playerRequest.body.orEmpty().contains(""""contentCheckOk": true"""))
+        assertTrue(playerRequest.body.orEmpty().contains(""""racyCheckOk": true"""))
+        assertTrue(Regex(""""cpn": "[A-Za-z0-9_-]{16}"""").containsMatchIn(playerRequest.body.orEmpty()))
+    }
+
+    @Test
+    fun resolverLoadsPlayerScriptOnlyWhenSignatureAndThrottlingTransformsAreRequired() = runTest {
+        val requests = mutableListOf<ManifestHttpRequest>()
+        val mockClient = object : ManifestHttpClient {
+            override suspend fun get(request: ManifestHttpRequest): ManifestHttpResponse {
+                requests += request
+                return when {
+                    request.url.contains("/visitor_id?") -> ManifestHttpResponse(
+                        statusCode = 200,
+                        body = """{"responseContext":{"visitorData":"visitor-token"}}"""
+                    )
                     request.url == "https://www.youtube.com/iframe_api" -> ManifestHttpResponse(
                         statusCode = 200,
                         body = """var player = "https://www.youtube.com/s/player/abcd1234/iframe_api.js";"""
@@ -496,20 +522,19 @@ class YouTubeExtractorTest {
                         body = """
                             var _yt_player={};(function(g){
                               var window=this;
-                              var transform=function(a,b=void 0,c=void 0){
+                              var decode=function(a){a=a.split("");a.reverse();return a.join("");};
+                              var QO=function(a,b,c){
                                 var parsed = new URL(a);
                                 parsed.set("alr","yes");
+                                g&&parsed.toString();
                                 return parsed;
                               };
                               var signatureTimestamp=987654;
+                              m=decode(decodeURIComponent(h.s));
                             })(_yt_player);
                         """.trimIndent()
                     )
-                    request.url == "https://www.youtube.com/" -> ManifestHttpResponse(
-                        statusCode = 200,
-                        body = """window.ytcfg.set({"INNERTUBE_CLIENT_VERSION":"2.20261128.01.00"});"""
-                    )
-                    request.url == "https://www.youtube.com/youtubei/v1/player" -> ManifestHttpResponse(
+                    request.url.contains("/youtubei/v1/player?") -> ManifestHttpResponse(
                         statusCode = 200,
                         body = """
                             {
@@ -553,16 +578,16 @@ class YouTubeExtractorTest {
         val result = resolver.resolve("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
 
         assertTrue(result is EngineResult.Success)
-        assertEquals(
-            "https://example.com/audio.m4a?n=decoded&sig=decoded-signature",
-            result.value.streams.single().url
-        )
+        val streamUrl = result.value.streams.single().url
+        assertTrue(streamUrl.startsWith("https://example.com/audio.m4a?n=decoded&sig=decoded-signature"))
+        assertTrue(Regex("[?&]cpn=[A-Za-z0-9_-]{16}").containsMatchIn(streamUrl))
         assertEquals(2, executedExpressions.size)
         assertTrue(executedExpressions[0].contains("__lynoxTransformSignature"))
         assertTrue(executedExpressions[1].contains("__lynoxTransformThrottling"))
-        val playerRequest = requests.single { it.url == "https://www.youtube.com/youtubei/v1/player" }
-        assertTrue(playerRequest.body.orEmpty().contains("2.20261128.01.00"))
-        assertTrue(playerRequest.body.orEmpty().contains("987654"))
+
+        val playerRequest = requests.single { it.url.contains("/youtubei/v1/player?") }
+        assertTrue(playerRequest.body.orEmpty().contains("visitor-token"))
+        assertTrue(playerRequest.body.orEmpty().contains("987654").not())
     }
 
     @Test
@@ -571,26 +596,31 @@ class YouTubeExtractorTest {
         val mockClient = object : ManifestHttpClient {
             override suspend fun get(request: ManifestHttpRequest): ManifestHttpResponse {
                 requests += request
-                return when (request.url) {
-                    "https://www.youtube.com/iframe_api" -> ManifestHttpResponse(
+                return when {
+                    request.url.contains("/visitor_id?") -> ManifestHttpResponse(
+                        statusCode = 200,
+                        body = """{"responseContext":{"visitorData":"visitor-token"}}"""
+                    )
+                    request.url == "https://www.youtube.com/iframe_api" -> ManifestHttpResponse(
                         statusCode = 200,
                         body = """var player = "https://www.youtube.com/s/player/abcd1234/iframe_api.js";"""
                     )
-                    "https://www.youtube.com/s/player/abcd1234/player_ias.vflset/en_US/base.js",
-                    "https://www.youtube.com/s/player/abcd1234/player_es6.vflset/en_US/base.js" ->
+                    request.url == "https://www.youtube.com/s/player/abcd1234/player_ias.vflset/en_US/base.js" ||
+                        request.url == "https://www.youtube.com/s/player/abcd1234/player_es6.vflset/en_US/base.js" ->
                         ManifestHttpResponse(
                             statusCode = 200,
                             body = "HTTP 200 but this player build has no recognized transform helper"
                         )
-                    "https://www.youtube.com/embed/dQw4w9WgXcQ" -> ManifestHttpResponse(
+                    request.url == "https://www.youtube.com/embed/dQw4w9WgXcQ" -> ManifestHttpResponse(
                         statusCode = 200,
                         body = """<script>var ytcfg={"jsUrl":"/s/player/efgh5678/player_ias.vflset/en_GB/base.js"};</script>"""
                     )
-                    "https://www.youtube.com/s/player/efgh5678/player_ias.vflset/en_GB/base.js" ->
+                    request.url == "https://www.youtube.com/s/player/efgh5678/player_ias.vflset/en_GB/base.js" ->
                         ManifestHttpResponse(
                             statusCode = 200,
                             body = """
                                 var _yt_player={};(function(g){
+                                  var window=this;
                                   var QO=function(a,b,c){
                                     var result=createPlayerUrl(a,b,c);
                                     result.set("alr","yes");
@@ -601,18 +631,14 @@ class YouTubeExtractorTest {
                                 })(_yt_player);
                             """.trimIndent()
                         )
-                    "https://www.youtube.com/" -> ManifestHttpResponse(
-                        statusCode = 200,
-                        body = """window.ytcfg.set({"INNERTUBE_CLIENT_VERSION":"2.20261128.01.00"});"""
-                    )
-                    "https://www.youtube.com/youtubei/v1/player" -> ManifestHttpResponse(
+                    request.url.contains("/youtubei/v1/player?") -> ManifestHttpResponse(
                         statusCode = 200,
                         body = """
                             {
                               "videoDetails": {"title": "Embed fallback audio"},
                               "streamingData": {
                                 "adaptiveFormats": [{
-                                  "url": "https://example.com/audio.m4a",
+                                  "url": "https://example.com/audio.m4a?n=encrypted",
                                   "mimeType": "audio/mp4",
                                   "bitrate": 128000
                                 }]
@@ -625,8 +651,10 @@ class YouTubeExtractorTest {
             }
         }
         val executor = object : YouTubePlayerScriptExecutor {
-            override suspend fun execute(playerScript: String, expression: String): String =
-                error("No transform should be needed for this direct URL")
+            override suspend fun execute(playerScript: String, expression: String): String {
+                assertTrue(expression.contains("__lynoxTransformThrottling"))
+                return "https://example.com/audio.m4a?n=decoded"
+            }
         }
 
         val result = YouTubeMediaResolver(mockClient, playerScriptExecutor = executor)
@@ -640,8 +668,8 @@ class YouTubeExtractorTest {
                 it.url == "https://www.youtube.com/s/player/efgh5678/player_ias.vflset/en_GB/base.js"
             }
         )
-        val playerRequest = requests.single { it.url == "https://www.youtube.com/youtubei/v1/player" }
-        assertTrue(playerRequest.body.orEmpty().contains("123987"))
+        assertTrue(result.value.streams.single().url.contains("n=decoded"))
+        assertTrue(result.value.streams.single().url.contains("cpn="))
     }
 
     @Test
