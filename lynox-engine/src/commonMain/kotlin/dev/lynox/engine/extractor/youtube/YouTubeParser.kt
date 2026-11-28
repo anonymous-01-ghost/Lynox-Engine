@@ -123,44 +123,54 @@ object YouTubeParser {
         if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
             return json.parseToJsonElement(trimmed)
         }
-        val marker = "ytInitialPlayerResponse = "
-        val idx = text.indexOf(marker)
-        if (idx != -1) {
-            val start = idx + marker.length
-            var braceCount = 0
+
+        // YouTube has used both JavaScript assignments and JSON properties
+        // for the embedded player response. Extract the balanced JSON object
+        // instead of attempting to parse the entire HTML document.
+        val markers = listOf(
+            "ytInitialPlayerResponse",
+            "\"playerResponse\""
+        )
+        for (marker in markers) {
+            val markerIndex = text.indexOf(marker)
+            if (markerIndex < 0) continue
+            val markerEnd = markerIndex + marker.length
+            var start = markerEnd
+            while (start < text.length && text[start].isWhitespace()) start++
+            if (start < text.length && (text[start] == ':' || text[start] == '=')) {
+                start++
+            } else {
+                continue
+            }
+            while (start < text.length && text[start].isWhitespace()) start++
+            if (start >= text.length || text[start] != '{') continue
+
+            var depth = 0
             var inString = false
-            var escape = false
+            var escaped = false
             var end = start
             while (end < text.length) {
                 val c = text[end]
-                if (escape) {
-                    escape = false
+                if (escaped) {
+                    escaped = false
                 } else if (c == '\\') {
-                    escape = true
+                    escaped = true
                 } else if (c == '"') {
                     inString = !inString
                 } else if (!inString) {
-                    if (c == '{' || c == '[') braceCount++
+                    if (c == '{' || c == '[') depth++
                     else if (c == '}' || c == ']') {
-                        braceCount--
-                        if (braceCount == 0) {
+                        depth--
+                        if (depth == 0) {
                             end++
-                            break
+                            return json.parseToJsonElement(text.substring(start, end))
                         }
                     }
                 }
                 end++
             }
-            val jsonString = text.substring(start, end)
-            return json.parseToJsonElement(jsonString)
         }
-
-        val firstBrace = text.indexOf('{')
-        val lastBrace = text.lastIndexOf('}')
-        if (firstBrace != -1 && lastBrace != -1 && lastBrace > firstBrace) {
-            return json.parseToJsonElement(text.substring(firstBrace, lastBrace + 1))
-        }
-        throw IllegalArgumentException("Could not extract JSON payload from response")
+        throw IllegalArgumentException("YouTube player response JSON was not found in the page")
     }
 
     private fun findStreamingDataRoot(element: JsonElement): JsonObject? {

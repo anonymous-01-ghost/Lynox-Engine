@@ -5,6 +5,7 @@ import dev.lynox.engine.extractor.ManifestHttpRequest
 import dev.lynox.engine.extractor.ManifestHttpResponse
 import dev.lynox.engine.model.EngineResult
 import dev.lynox.engine.model.SearchRequest
+import dev.lynox.engine.extractor.MediaStreamKind
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -57,6 +58,37 @@ class YouTubeExtractorTest {
         assertEquals(212L, resolved.durationSeconds)
         assertEquals(2, resolved.streams.size)
         assertEquals("audio/mp4", resolved.streams[1].mimeType)
+    }
+
+    @Test
+    fun testParsePlayerResponseEmbeddedInHtml() {
+        val html = """
+            <html><script>
+              var ytInitialPlayerResponse = {
+                "videoDetails": {
+                  "videoId": "dQw4w9WgXcQ",
+                  "title": "Embedded response",
+                  "lengthSeconds": "42"
+                },
+                "streamingData": {
+                  "adaptiveFormats": [{
+                    "url": "https://example.com/audio.m4a",
+                    "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+                    "bitrate": 128000
+                  }]
+                }
+              };
+            </script></html>
+        """.trimIndent()
+
+        val result = YouTubeParser.parsePlayerResponse(
+            html,
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+        )
+        assertTrue(result.isSuccess)
+        assertEquals("Embedded response", result.getOrThrow().title)
+        assertEquals(1, result.getOrThrow().streams.size)
+        assertEquals(MediaStreamKind.AUDIO, result.getOrThrow().streams.single().kind)
     }
 
     @Test
