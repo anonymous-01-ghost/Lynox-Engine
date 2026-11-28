@@ -168,7 +168,48 @@ class YouTubeExtractorTest {
         assertEquals("transform", YouTubePlayerScriptParser.transformFunctionName(playerScript))
         val bridged = YouTubePlayerScriptParser.addTransformBridge(playerScript, "transform")
         assertTrue(bridged.contains("window.__lynoxTransform"))
+        assertTrue(bridged.contains('signatureParameter || "s"'))
+        assertTrue(bridged.contains("transformInvoked = true"))
+        assertTrue(bridged.contains("break;"))
         assertTrue(bridged.indexOf("window.__lynoxTransform") < bridged.indexOf("})(_yt_player)"))
+    }
+
+    @Test
+    fun playerScriptParserFindsUrlHelperWithoutNativeUrlConstructor() {
+        val playerScript = """
+            var _yt_player={};(function(g){
+              var QO=function(a,b,c){
+                var result = createPlayerUrl(a,b,c);
+                result.set("alr","yes");
+                g&&result.toString();
+                return result;
+              };
+              var signatureTimestamp=654321;
+            })(_yt_player);
+        """.trimIndent()
+
+        assertEquals("QO", YouTubePlayerScriptParser.transformFunctionName(playerScript))
+        assertEquals(654321L, YouTubePlayerScriptParser.signatureTimestamp(playerScript))
+    }
+
+    @Test
+    fun playerScriptParserExtractsExactScriptUrlFromEmbedFallback() {
+        val embedPage = """
+            <html><script>
+              var ytcfg = {"jsUrl":"/s/player/abcd1234/player_ias.vflset/en_GB/base.js"};
+            </script></html>
+        """.trimIndent()
+
+        assertEquals(
+            "https://www.youtube.com/s/player/abcd1234/player_ias.vflset/en_GB/base.js",
+            YouTubePlayerScriptParser.extractPlayerScriptUrl(embedPage)
+        )
+        assertEquals(
+            "abcd1234",
+            YouTubePlayerScriptParser.playerIdFromScriptUrl(
+                "https://www.youtube.com/s/player/abcd1234/player_ias.vflset/en_GB/base.js"
+            )
+        )
     }
 
     @Test
