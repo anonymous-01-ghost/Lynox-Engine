@@ -31,6 +31,8 @@ internal object YouTubePlayerScriptParser {
     // Signature deobfuscation and n throttling use different player functions.
     // These patterns follow NewPipe's independent signature-function discovery.
     private val signatureFunctionPatterns = listOf(
+        // Legacy URL/signature helper marker also supported by NewPipe.
+        Regex("""(\\w*)=function[\\s\\S]*?\\{[\\s\\S]*?set\\([\"']alr[\"'],[\"']yes[\"']\\);\\w&&"""),
         Regex("""\b[A-Za-z0-9_$]+&&\([A-Za-z0-9_$]+=([A-Za-z0-9_$]{2,})\((\d+,)decodeURIComponent\([A-Za-z0-9_$.]+\)\)"""),
         Regex("""\b[A-Za-z0-9_$]+&&\([A-Za-z0-9_$]+=([A-Za-z0-9_$]{2,})\(decodeURIComponent\([A-Za-z0-9_$.]+\)\)"""),
         Regex("""\bm=([A-Za-z0-9_$]{2,})\(decodeURIComponent\(h\.s\)\)"""),
@@ -185,8 +187,10 @@ internal object YouTubePlayerScriptParser {
         val signatureCallArguments = signatureFunction?.prefix.orEmpty() + "encryptedSignature"
         val signatureBridge = if (signatureFunction != null) """
             window.__lynoxTransformSignature = function(streamUrl, signatureParameter, encryptedSignature) {
-                const decoded = ${signatureFunction.name}($signatureCallArguments);
-                if (typeof decoded !== "string" || !decoded) {
+                const decodedValue = ${signatureFunction.name}($signatureCallArguments);
+                // Match the string conversion used by NewPipe's JavaScript interpreter.
+                const decoded = decodedValue == null ? "" : String(decodedValue);
+                if (!decoded) {
                     throw new Error("YouTube signature function returned an empty value");
                 }
                 const target = new URL(streamUrl);
