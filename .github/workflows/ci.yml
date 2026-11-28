@@ -24,18 +24,16 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "25"
       - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.14.3"
       - name: Run JVM tests
-        run: gradle :lynox-engine:jvmTest
+        run: ./gradlew :lynox-engine:jvmTest
       - name: Compile Android
-        run: gradle :lynox-engine:compileDebugKotlinAndroid
+        run: ./gradlew :lynox-engine:compileDebugKotlinAndroid
       - name: Compile desktop JVM
-        run: gradle :lynox-engine:compileKotlinJvm
+        run: ./gradlew :lynox-engine:compileKotlinJvm
       - name: Validate Maven publications
-        run: gradle :lynox-engine:publishAllPublicationsToBuildDirectoryRepository -PVERSION_NAME=0.1.0-validation
+        run: ./gradlew :lynox-engine:publishAllPublicationsToBuildDirectoryRepository -PVERSION_NAME=0.1.0-validation
 
   ios:
     name: iOS frameworks
@@ -45,12 +43,10 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "25"
       - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.14.3"
       - name: Assemble release XCFramework (device + simulators)
-        run: gradle :lynox-engine:assembleLynoxEngineReleaseXCFramework
+        run: ./gradlew :lynox-engine:assembleLynoxEngineReleaseXCFramework
       - name: Upload release XCFramework
         uses: actions/upload-artifact@v4
         with:
