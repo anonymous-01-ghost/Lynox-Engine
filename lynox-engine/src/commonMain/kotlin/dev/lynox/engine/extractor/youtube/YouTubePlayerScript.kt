@@ -135,9 +135,10 @@ internal object YouTubePlayerScriptParser {
         }
         val closing = wrapperEndRegex.findAll(playerScript).lastOrNull()
             ?: throw IllegalArgumentException("YouTube player script wrapper was not recognized")
+        val signatureCallArguments = signatureFunctionPrefix + "encryptedSignature"
         val signatureBridge = if (signatureFunctionName != null) """
             window.__lynoxTransformSignature = function(streamUrl, signatureParameter, encryptedSignature) {
-                const decoded = $signatureFunctionName($signatureFunctionPrefix + encryptedSignature);
+                const decoded = $signatureFunctionName($signatureCallArguments);
                 if (typeof decoded !== "string" || !decoded) {
                     throw new Error("YouTube signature function returned an empty value");
                 }
