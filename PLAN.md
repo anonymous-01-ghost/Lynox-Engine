@@ -64,7 +64,9 @@ El workflow de GitHub Actions valida JVM tests, ensamblado de Android, compilaci
 ### 1. Robustez del adaptador YouTube
 
 - Ampliar pruebas de errores transitorios, respuestas incompletas, límites HTTP y cancelación.
-- Validar en pruebas controladas la renovación de URLs cuando el stream haya expirado; el diseño actual vuelve a resolver la URL al invocar resolveMedia(), pero no existe todavía una política automática de renovación dentro del reproductor.
+- LynoxMusic ahora conserva la expiración del stream seleccionado y, ante HTTP 410 o HTTP 403 únicamente cuando la expiración registrada ya pasó, vuelve a preparar una vez el elemento de reproducción para solicitar una URL nueva. No repite indefinidamente ni trata cualquier HTTP 403 como expiración.
+- Pendiente: validar ese ciclo completo en dispositivo Android con una URL expirada y comprobar que la posición de reproducción se conserva.
+- Ampliar pruebas de errores transitorios, respuestas incompletas, límites HTTP y cancelación.
 - Mantener las pruebas de player script desacopladas de la red y actualizar fixtures cuando cambie el reproductor de YouTube.
 - Verificar la política de acceso y los requisitos aplicables de la fuente antes de distribuir el adaptador.
 
