@@ -6,7 +6,7 @@ Lynox Engine is an independent Kotlin Multiplatform library for media search, me
 
 The engine contains its own YouTube search, metadata, player-response parsing, player-script transformation, and stream-resolution implementation. The ready-to-use YouTube resolver with its JavaScript player-script runtime is currently provided for **Android**. LynoxMusic consumes Lynox Engine as a compiled Maven/JitPack dependency; AndroidX Media3 remains responsible for audio playback.
 
-Lynox Engine does not include NewPipe Extractor and does not require a NewPipe runtime or a second local Git checkout beside LynoxMusic. The Android app resolves the published engine artifact through Gradle/JitPack.
+Lynox Engine contains its own YouTube extraction implementation. LynoxMusic consumes the published engine artifact through Gradle/JitPack.
 
 ## Architecture
 

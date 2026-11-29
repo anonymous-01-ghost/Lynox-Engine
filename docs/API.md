@@ -23,7 +23,7 @@ ResolvedMedia contains the source URL, optional title/duration, a non-empty list
 
 ### YouTube — Android
 
-The repository includes its own YouTube implementation; it does not bundle NewPipe Extractor.
+The repository includes its own YouTube implementation for search, metadata, and stream resolution.
 
 - `YouTubeSearchProvider` implements YouTube search using the engine's HTTP abstraction.
 - `YouTubeMetadataProvider` implements YouTube metadata retrieval.

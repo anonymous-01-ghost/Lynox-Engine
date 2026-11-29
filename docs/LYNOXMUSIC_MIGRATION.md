@@ -1,12 +1,12 @@
 # LynoxMusic integration status
 
-This document records the current integration between Lynox Engine and LynoxMusic. It is not a plan to add NewPipe as an engine dependency.
+This document records the current integration between Lynox Engine and LynoxMusic.
 
 ## Current Android integration
 
 LynoxMusic consumes Lynox Engine as a compiled Android library dependency through Gradle/JitPack. The engine is an independent repository and is not included as a local composite build or Git submodule.
 
-The YouTube search, metadata, and stream-resolution implementation lives in Lynox Engine. LynoxMusic passes the resolved audio URL and applicable request headers to AndroidX Media3; Media3 owns playback. NewPipe Extractor is not a Lynox Engine dependency and is not part of the intended LynoxMusic-to-Engine integration.
+The YouTube search, metadata, and stream-resolution implementation lives in Lynox Engine. LynoxMusic passes the resolved audio URL and applicable request headers to AndroidX Media3; Media3 owns playback.
 
 The user has confirmed on a compiled Android APK that search and playback work, that playback can resume after closing and reopening the app, and that a failed/expired stream URL can be resolved again to obtain a fresh URL and continue playback.
 
