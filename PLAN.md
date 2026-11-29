@@ -71,9 +71,9 @@ El workflow de GitHub Actions valida JVM tests, ensamblado de Android, compilaci
 ### 2. Reproducción e integración por plataforma
 
 - **Android:** reproducción de YouTube en LynoxMusic confirmada por el usuario. Completar pruebas automatizadas de integración y regresión.
-- **iOS:** la compilación XCFramework es verificable en CI; faltan wrapper Swift, integración AVPlayer y prueba de reproducción en dispositivo.
-- **JVM/PC:** la compilación JVM es verificable en CI; falta seleccionar/integrar reproductor y validar reproducción real.
-- No declarar iOS o JVM como plataformas con reproducción YouTube compatible hasta superar esas pruebas.
+- **iOS:** queda expresamente pendiente. Todavía no existe una aplicación iOS de LynoxMusic para integrar o probar el motor; no invertir trabajo de integración ni declarar compatibilidad hasta que exista esa aplicación.
+- **JVM/PC:** queda expresamente pendiente. Todavía no existe una aplicación de escritorio para integrar o probar el motor; no invertir trabajo de integración ni declarar compatibilidad hasta que exista esa aplicación.
+- Prioridad actual: mantener estable y probar la integración Android existente. Retomar iOS y PC cuando existan sus aplicaciones.
 
 ### 3. Calidad y distribución
 
