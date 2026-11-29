@@ -707,4 +707,51 @@ class YouTubeExtractorTest {
         assertEquals(213L, result.value.items[0].durationSeconds)
         assertEquals("https://img.example/high.jpg", result.value.items[0].thumbnailUrl)
     }
+
+
+    @Test
+    fun parserExtractsStreamExpiryFromSignedUrl() = runTest {
+        val response = """
+            {
+              "videoDetails": {"title": "Expiring audio"},
+              "streamingData": {
+                "adaptiveFormats": [{
+                  "url": "https://example.com/audio.m4a?expire=1893456000&source=youtube",
+                  "mimeType": "audio/mp4",
+                  "bitrate": 128000
+                }]
+              }
+            }
+        """.trimIndent()
+
+        val result = YouTubeParser.parsePlayerResponse(
+            response,
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+        )
+
+        assertTrue(result.isSuccess)
+        assertEquals(1_893_456_000L, result.getOrThrow().expiresAtEpochSeconds)
+    }
+
+    @Test
+    fun resolverReturnsTypedFailureForRejectedPlayerResponse() = runTest {
+        val mockClient = object : ManifestHttpClient {
+            override suspend fun get(request: ManifestHttpRequest): ManifestHttpResponse =
+                when {
+                    request.url.contains("/visitor_id?") -> ManifestHttpResponse(
+                        statusCode = 200,
+                        body = """{"responseContext":{"visitorData":"visitor-token"}}"""
+                    )
+                    request.url.contains("/youtubei/v1/player?") ->
+                        ManifestHttpResponse(statusCode = 403, body = "Forbidden")
+                    else -> ManifestHttpResponse(statusCode = 404, body = "")
+                }
+        }
+
+        val result = YouTubeMediaResolver(mockClient)
+            .resolve("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+
+        assertTrue(result is EngineResult.Failure)
+    }
+
 }
