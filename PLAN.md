@@ -2,9 +2,9 @@
 
 ## Objetivo
 
-Construir una biblioteca Kotlin Multiplatform propia para Android, iOS y PC/JVM, integrada directamente en cada aplicación. El motor no debe requerir un backend de Lynox, Google Cloud, una clave de YouTube Data API ni tokens de IA.
+Construir y mantener una biblioteca Kotlin Multiplatform propia para Android, iOS y PC/JVM, integrada directamente en cada aplicación. El motor no requiere un backend de Lynox, Google Cloud, una clave de YouTube Data API ni tokens de IA.
 
-La meta es disponer de un core neutral y adaptadores independientes por fuente. No se declarará una fuente compatible hasta que su adaptador, sus pruebas y la integración de reproducción estén verificados.
+El core es neutral y los adaptadores son independientes por fuente. La compatibilidad se declara por separado para extracción, compilación de plataforma e integración de reproducción.
 
 ## Principios
 
@@ -15,7 +15,7 @@ La meta es disponer de un core neutral y adaptadores independientes por fuente. 
 5. Cancelación de coroutines propagada sin convertirla en errores ordinarios.
 6. Pruebas automatizadas y validación de reproducción antes de declarar compatibilidad.
 7. Cumplir los métodos de acceso permitidos por cada fuente; no evadir DRM, autenticación, paywalls ni controles de acceso.
-8. No retirar NewPipe de LynoxMusic hasta que exista una alternativa propia legalmente utilizable, funcional y con paridad comprobada.
+8. Lynox Engine mantiene implementación propia y no incorpora NewPipe Extractor como dependencia, submódulo ni código de ejecución. NewPipe puede consultarse únicamente como referencia técnica.
 
 ## Arquitectura
 
@@ -23,7 +23,7 @@ La meta es disponer de un core neutral y adaptadores independientes por fuente. 
 - **Providers:** implementaciones inyectables para búsqueda, metadatos y catálogo.
 - **MediaResolver:** contrato de resolución de URL a ResolvedMedia y variantes MediaStream.
 - **Source adapters:** lógica específica de cada fuente, aislada del core.
-- **Transporte de plataforma:** clientes HTTP nativos inyectados, sin imponer Ktor ni otro stack al core.
+- **Transporte de plataforma:** clientes HTTP nativos inyectados.
 - **Playback:** integración específica con Media3/Android, AVFoundation/iOS y un reproductor JVM.
 
 ## Estado comprobado del repositorio
@@ -35,60 +35,56 @@ La meta es disponer de un core neutral y adaptadores independientes por fuente. 
 - Modelos neutrales para media, canales, playlists y paginación con tokens opacos.
 - EngineResult y errores tipados.
 - Caché LRU con TTL, protegida para acceso concurrente; solo se cachean resultados exitosos.
-- MediaResolver, ResolvedMedia, MediaStream y LynoxEngine.resolveMedia().
-- DirectUrlMediaResolver: clasifica URLs directas HTTP(S) de archivos multimedia reconocidos; no extrae páginas de servicios ni realiza requests.
-- Selector de streams con criterios de calidad, bitrate, resolución, MIME, codec, idioma, AUTOSELECT y capacidades.
-- Descubrimiento de capacidades de codecs en Android mediante MediaCodecList y MIME/formats en iOS mediante AVFoundation. La integración específica con renderers de Media3 y un reproductor desktop siguen pendientes.
-- Parser HLS master en commonMain, incluyendo variantes, audio renditions, idioma, etiquetas, DEFAULT/AUTOSELECT y subtítulos referenciados.
+- MediaResolver, ResolvedMedia, MediaStream y LynoxEngine.resolveMedia(). Las URLs de reproducción no se guardan en la caché del motor.
+- DirectUrlMediaResolver para URLs directas HTTP(S) de archivos multimedia reconocidos.
+- Selector de streams por calidad, bitrate, resolución, MIME, codec, idioma, AUTOSELECT y capacidades.
+- Descubrimiento de capacidades de codecs en Android mediante MediaCodecList y en iOS mediante AVFoundation.
+- Parser HLS master en commonMain, incluyendo variantes, audio renditions, idioma, etiquetas, DEFAULT/AUTOSELECT y subtítulos.
 - HlsManifestResolver con transporte inyectable, validación de respuestas y propagación de cancelación.
-- Clientes HTTP nativos para Android, JVM e iOS con timeout y límites de respuesta; JVM tiene pruebas de integración HTTP local.
-- Pruebas comunes de parser, selector, resolver, caché y contratos; pruebas JVM del cliente HTTP.
-- Documentación de API, arquitectura, networking, HLS, integración, seguridad y migración.
+- Clientes HTTP nativos para Android, JVM e iOS con timeout y límites de respuesta.
+- Adaptador propio de YouTube: YouTubeSearchProvider, YouTubeMetadataProvider y YouTubeMediaResolver.
+- Resolución YouTube mediante InnerTube, visitorData, cliente VISIONOS y extracción de formatos; la carga de base.js y las transformaciones de firma/parámetro n se realizan bajo demanda cuando son necesarias.
+- El cliente VISIONOS es un perfil de cliente de YouTube InnerTube; no es una dependencia de NewPipe ni implica compatibilidad con Apple Vision Pro.
+- Pruebas comunes del parser y extractor YouTube, incluyendo formatos, cipher, transformaciones, fallback del player script, cliente InnerTube y visitorData. Se agregaron casos para expiración del stream y respuesta HTTP rechazada.
+- Pruebas comunes de parser HLS, selector, resolver, caché y contratos; pruebas JVM del cliente HTTP.
 
-### Validación CI más reciente
+### Integración funcional confirmada
 
-Commit `aef9495a172d81b7683a753737f7f8b90bfd4b9f` — GitHub Actions run [46168648874](https://github.com/anonymous-01-ghost/Lynox-Engine/actions/runs/46168648874): **SUCCESS**.
+- LynoxMusic consume Lynox Engine como biblioteca externa Maven/JitPack.
+- La aplicación usa AndroidYouTubeMediaResolver y LynoxEngine.resolveMedia() para resolver la reproducción.
+- El usuario confirmó búsqueda y reproducción real desde la APK compilada.
+- Esta confirmación corresponde a la integración Android probada por el usuario; no demuestra todavía reproducción en iOS ni JVM.
 
-- JVM tests: success.
-- Android library assembly: success.
-- Desktop JVM compilation: success.
-- Maven publications validation: success.
-- iOS device/simulator XCFramework build: success.
+### CI y compilación
 
-El workflow se corrigió para usar el Gradle Wrapper 9.9.2, marcarlo ejecutable en ambos jobs y ejecutar `:lynox-engine:assemble` para el target Android KMP. La actualización posterior de documentación está en validación en el run [46169288448](https://github.com/anonymous-01-ghost/Lynox-Engine/actions/runs/46169288448).
+El workflow de GitHub Actions valida JVM tests, ensamblado de Android, compilación JVM, publicaciones Maven y construcción de XCFramework para iOS. La ejecución exitosa más reciente debe consultarse en Actions para el SHA vigente; una compilación de framework no equivale a una prueba de reproducción en dispositivo.
 
-Esta validación confirma los jobs de CI, no la reproducción en dispositivos físicos ni la sustitución del proveedor YouTube de LynoxMusic.
+## Pendientes para completar la biblioteca
 
-## Pendiente para llegar al producto
+### 1. Robustez del adaptador YouTube
 
-### 1. Adaptador real de fuente
+- Ampliar pruebas de errores transitorios, respuestas incompletas, límites HTTP y cancelación.
+- Validar en pruebas controladas la renovación de URLs cuando el stream haya expirado; el diseño actual vuelve a resolver la URL al invocar resolveMedia(), pero no existe todavía una política automática de renovación dentro del reproductor.
+- Mantener las pruebas de player script desacopladas de la red y actualizar fixtures cuando cambie el reproductor de YouTube.
+- Verificar la política de acceso y los requisitos aplicables de la fuente antes de distribuir el adaptador.
 
-- Elegir una fuente y un método de acceso permitido.
-- Documentar los tipos de URL y formatos admitidos.
-- Implementar el adaptador en módulo separado, sin contaminar el core.
-- Añadir fixtures anonimizados, parser tests, casos negativos y pruebas de red.
-- Definir expiración y renovación de resultados temporales.
-- No confundir una API de búsqueda/metadatos con un extractor de streams.
+### 2. Reproducción e integración por plataforma
 
-La YouTube Data API oficial entrega datos y metadatos, no URLs directas de audio/video. El core actual no implementa extracción de YouTube. No se debe afirmar que reemplaza NewPipe ni que resuelve URLs de YouTube.
-
-### 2. Reproducción e integración
-
-- Android: integrar capacidades reales de Media3 y validar reproducción.
-- iOS: wrapper Swift, AVPlayer y validación en dispositivo.
-- PC/JVM: seleccionar reproductor y validar capacidades.
-- Crear samples consumidores que integren la biblioteca como dependencia.
+- **Android:** reproducción de YouTube en LynoxMusic confirmada por el usuario. Completar pruebas automatizadas de integración y regresión.
+- **iOS:** la compilación XCFramework es verificable en CI; faltan wrapper Swift, integración AVPlayer y prueba de reproducción en dispositivo.
+- **JVM/PC:** la compilación JVM es verificable en CI; falta seleccionar/integrar reproductor y validar reproducción real.
+- No declarar iOS o JVM como plataformas con reproducción YouTube compatible hasta superar esas pruebas.
 
 ### 3. Calidad y distribución
 
-- Ampliar pruebas con fixtures reales anonimizados.
-- Validar expiración, errores transitorios, redirects y cancelación por plataforma.
+- Ampliar fixtures anonimizados y pruebas negativas/de red.
+- Validar redirects, expiración, errores transitorios y cancelación por plataforma.
 - Versionar la API pública y documentar compatibilidad.
 - Decidir licencia antes de distribución externa.
-- Publicar artefactos AAR, XCFramework y JAR con instrucciones reproducibles.
+- Publicar y probar AAR, XCFramework y JAR con instrucciones reproducibles.
 
 ## Criterio de finalización
 
-Lynox Engine solo se considerará extractor de una fuente cuando un adaptador real pueda resolver esa fuente mediante acceso permitido, devuelva variantes válidas, maneje errores y expiración, pase pruebas automatizadas y reproduzca correctamente en cada plataforma declarada compatible.
+Lynox Engine se considera extractor de una fuente cuando su adaptador propio resuelve esa fuente, devuelve variantes válidas, maneja errores y expiración, pasa pruebas automatizadas y reproduce correctamente en cada plataforma declarada compatible.
 
-LynoxMusic conservará su integración actual hasta que el reemplazo supere pruebas de paridad y reproducción.
+LynoxMusic conserva su integración actual con Lynox Engine. La compatibilidad Android confirmada no se extrapola automáticamente a iOS o JVM.
