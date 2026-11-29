@@ -1,10 +1,9 @@
 # Samples
 
-Samples will demonstrate direct in-process dependency consumption on Android, iOS and JVM.
+Runnable consumer sample applications are not currently included. This directory documents the platform integration boundaries and status.
 
-The sample apps must use a real, permitted source adapter once one is implemented. Until then, they may validate dependency resolution and the source-neutral API contract, but must not claim end-to-end media extraction or playback.
+- **Android:** consume the published AAR from JitPack. The LynoxMusic Android app is the exercised consumer integration; it is maintained in its own repository.
+- **iOS:** link the generated `LynoxEngine.xcframework`; a runnable Swift consumer and end-to-end YouTube playback integration remain pending.
+- **Desktop JVM:** consume the JVM publication; a runnable desktop consumer and end-to-end YouTube playback integration remain pending.
 
-Planned:
-- Android: Kotlin app consuming the AAR.
-- iOS: Swift app importing the XCFramework.
-- Desktop: Kotlin/JVM app consuming the JAR.
+Do not interpret a successful artifact build as proof of end-to-end source extraction and playback on every platform.

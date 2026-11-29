@@ -4,10 +4,8 @@ All notable changes to Lynox Engine will be documented here.
 
 ## Unreleased
 
-- Corrected the product direction: Lynox Engine is an independent, in-process media extraction library, not a Google Cloud or YouTube Data API wrapper.
-- Removed the YouTube Data API provider implementations and their tests from the core project.
-- Removed the obsolete Ktor retry helper and transport dependencies; the core is now transport-neutral.
-- Added source-neutral MediaResolver, ResolvedMedia, MediaStream and MediaStreamKind contracts, exposed through LynoxEngine.resolveMedia().
-- Added URL validation and tests for resolver injection, normalized URLs and unconfigured providers.
-- Documented the LynoxMusic migration target and retained NewPipe in the app until a real replacement passes parity tests.
-- Updated architecture, build dependencies, integration and compliance documentation.
+- Corrected and aligned the README, API, architecture, LynoxMusic integration, platform support, and sample documentation with the implemented Android YouTube extraction path.
+- Clarified that Lynox Engine is independent and does not bundle NewPipe Extractor; LynoxMusic consumes the engine through its published Gradle/JitPack dependency.
+- Documented Android YouTube search, metadata, player-script transformation, stream resolution, and the consuming app's separate Media3 playback responsibility.
+- Clarified that iOS XCFramework and JVM artifacts build in CI, while ready-to-use YouTube player-script runtimes and end-to-end app playback remain pending on those platforms.
+- Kept the public API pre-1.0 and did not create or imply a stable release tag.

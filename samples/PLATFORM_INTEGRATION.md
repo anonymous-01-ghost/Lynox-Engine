@@ -1,21 +1,21 @@
-# Platform integration boundary
+# Platform integration status
 
 Lynox Engine is linked directly into the consuming application. There is no mandatory Lynox server, Google Cloud account, API key, or AI token.
 
-The app supplies a source-specific MediaResolver implementation and passes the resolved, authorized rendition to its platform playback component.
+The consuming app delegates source resolution to Lynox Engine and passes the resolved, authorized rendition to its platform playback component.
 
 ## Android
 
-Consume the dev.lynox:lynox-engine Android variant from Gradle. Implement the selected source adapter in Kotlin and use Android's playback component for the resolved rendition.
+The Android library is distributed through JitPack. The engine includes the YouTube search, metadata, and media-resolution implementation, including `AndroidYouTubeMediaResolver` and its player-script runtime. The consuming Android app supplies its playback integration (LynoxMusic uses AndroidX Media3). This path has been exercised in the LynoxMusic APK.
 
 ## iOS
 
-Link LynoxEngine.xcframework in Xcode. Expose a Swift-friendly wrapper around the Kotlin API and use AVFoundation only for renditions supported by the source and application.
+The `LynoxEngine.xcframework` build is available and validated in macOS CI. The generic API and platform HTTP/capability integrations are present, but a ready-to-use YouTube player-script runtime and end-to-end AVPlayer application integration are not yet supplied.
 
 ## Desktop JVM
 
-Consume the JVM variant from Gradle/Maven. Implement the source adapter and connect the resolved rendition to the desktop application's playback layer.
+The JVM library compiles and publishes in CI. The generic API and platform HTTP integration are present, but a ready-to-use YouTube player-script runtime and end-to-end desktop player integration are not yet supplied.
 
 ## Status
 
-These are integration boundaries, not complete runnable playback samples. No source adapter is declared production-ready until parser tests, error handling, refresh behavior and device playback are validated.
+These are platform integration boundaries, not complete runnable sample apps. Android YouTube extraction and LynoxMusic playback are exercised. iOS and desktop source-runtime and player integrations remain pending.

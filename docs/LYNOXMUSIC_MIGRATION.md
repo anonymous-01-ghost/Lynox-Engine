@@ -1,45 +1,31 @@
-# LynoxMusic migration target
+# LynoxMusic integration status
 
-This document records the integration surface that Lynox Engine must eventually replace. It is a migration specification, not a claim that the extractor is already implemented.
+This document records the current integration between Lynox Engine and LynoxMusic. It is not a plan to add NewPipe as an engine dependency.
 
-## Current LynoxMusic integration
+## Current Android integration
 
-The LynoxMusic Android app currently declares NewPipe Extractor v0.27.0 and uses it from YouTubeAudio.kt for:
-- YouTube video search and pagination;
-- video metadata (title, uploader, thumbnail and duration);
-- audio stream resolution;
-- selection of progressive M4A audio renditions by bitrate/quality;
-- short-lived in-memory caching of a recently resolved audio URL.
+LynoxMusic consumes Lynox Engine as a compiled Android library dependency through Gradle/JitPack. The engine is an independent repository and is not included as a local composite build or Git submodule.
 
-The existing app also hands the resolved audio URL to AndroidX Media3. Lynox Engine must keep extraction and playback separate: the library resolves and describes renditions; LynoxMusic's player owns playback.
+The YouTube search, metadata, and stream-resolution implementation lives in Lynox Engine. LynoxMusic passes the resolved audio URL and applicable request headers to AndroidX Media3; Media3 owns playback. NewPipe Extractor is not a Lynox Engine dependency and is not part of the intended LynoxMusic-to-Engine integration.
 
-## Required Lynox Engine capability mapping
+The user has confirmed on a compiled Android APK that search and playback work, that playback can resume after closing and reopening the app, and that a failed/expired stream URL can be resolved again to obtain a fresh URL and continue playback.
 
-| Existing operation | Lynox Engine target API |
-|---|---|
-| Search | SearchProvider / LynoxEngine.search(SearchRequest) |
-| Load track metadata | MetadataProvider / LynoxEngine.getMediaInfo(mediaId) |
-| Resolve audio/video renditions | MediaResolver / LynoxEngine.resolveMedia(sourceUrl) |
-| Quality selection | Select a returned audio rendition using bitrate, MIME type and codecs |
-| Pagination | SearchPage continuation token |
-| Expiring URL refresh | Re-run resolveMedia; do not persist stream URLs |
+## Implemented capability mapping
 
-## Compatibility requirements
+| App operation | Engine/app responsibility | Status |
+|---|---|---|
+| YouTube search | Engine YouTubeSearchProvider | Implemented and exercised on Android |
+| Track metadata | Engine YouTubeMetadataProvider | Implemented |
+| Resolve audio stream | AndroidYouTubeMediaResolver / YouTubeMediaResolver | Implemented and exercised on Android |
+| Decode player-script transforms | AndroidYouTubePlayerScriptExecutor | Implemented in engine |
+| Audio playback | LynoxMusic AndroidX Media3 | App responsibility; exercised on Android |
+| Refresh an unusable/expired stream URL | Resolve the original source URL again through Lynox Engine | User-confirmed in Android app |
+| Persist track identity | LynoxMusic stores the source/video identifier, not a signed stream URL | App responsibility |
 
-A future adapter must preserve:
-- stable source IDs so the app can keep its stored track identifiers;
-- title, uploader/channel, thumbnail and duration metadata;
-- separate audio/video rendition descriptors;
-- MIME type, codecs, bitrate, delivery method and expiry where available;
-- clear errors for unavailable, private, age-restricted, deleted or unsupported media;
-- bounded network timeouts and cancellation propagation.
+## Dependency and release behavior
 
-The core should not embed Android Media3 classes. The Android app converts a selected MediaStream into its Media3 MediaItem. iOS and desktop provide their own playback adapters.
+The app consumes the engine artifact from JitPack. The dependency is resolved through Gradle; LynoxMusic does not compile a second local copy of the engine source. Updating the engine repository does not inherently require changing the app's dependency declaration when the app tracks `main-SNAPSHOT`. A pinned Git tag should be used when a reproducible engine release is intentionally selected.
 
-## Migration rule
+## Platforms outside this integration
 
-Do not remove NewPipe Extractor from LynoxMusic until a Lynox Engine source adapter passes parity tests for search, metadata, pagination, audio rendition selection, expiry/refresh and real playback on supported devices. This avoids breaking the current player while the replacement is incomplete.
-
-## Source-access boundary
-
-The official YouTube Data API does not return raw media streams and is not a substitute for NewPipe Extractor. Any YouTube-specific implementation must be separately reviewed against the source's current terms and access restrictions. This migration document does not authorize DRM circumvention or bypassing authentication or other access controls.
+The Android integration does not establish completed iOS or desktop playback. iOS requires its own source-compatible player-script runtime and AVPlayer integration. Desktop requires its own runtime and player integration. Those platforms remain out of the current Android delivery scope.
