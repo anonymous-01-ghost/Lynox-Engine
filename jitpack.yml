@@ -1,7 +1,12 @@
 jdk:
   - openjdk17
 
-# Publish the KMP metadata and Android variant only. iOS XCFrameworks
-# continue to be built by the macOS GitHub Actions workflow.
+# Keep the local developer daemon requirement (JDK 25) out of JitPack's
+# OpenJDK 17 build environment. Gradle then uses the JDK selected by JitPack.
+before_install:
+  - rm -f gradle/gradle-daemon-jvm.properties
+
+# Publish every Maven publication generated for targets supported by the
+# JitPack Linux builder. This includes the KMP metadata and Android library.
 install:
-  - ./gradlew :lynox-engine:assemble :lynox-engine:publishKotlinMultiplatformPublicationToMavenLocal :lynox-engine:publishAndroidPublicationToMavenLocal
+  - ./gradlew --no-daemon :lynox-engine:assemble :lynox-engine:publishToMavenLocal --stacktrace
