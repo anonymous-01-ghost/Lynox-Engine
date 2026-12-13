@@ -12,6 +12,7 @@ permissions:
 jobs:
   publish-android:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       GROUP: com.github.anonymous-01-ghost
       VERSION: main-SNAPSHOT
@@ -42,3 +43,32 @@ jobs:
           test -d "$ARTIFACT_DIR"
           find "$HOME/.m2/repository/com/github/anonymous-01-ghost/Lynox-Engine" -type f -print | sort
           test -n "$(find "$HOME/.m2/repository/com/github/anonymous-01-ghost/Lynox-Engine" -type f -name '*.aar' -print -quit)"
+
+      - name: Request and verify JitPack metadata and Android AAR
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE="https://jitpack.io/com/github/anonymous-01-ghost/Lynox-Engine"
+          POM_URL="$BASE/lynox-engine/main-SNAPSHOT/lynox-engine-main-SNAPSHOT.pom"
+          AAR_URL="$BASE/lynox-engine-android/main-SNAPSHOT/lynox-engine-android-main-SNAPSHOT.aar"
+
+          download_with_retry() {
+            local url="$1"
+            local destination="$2"
+            for attempt in $(seq 1 30); do
+              if curl --fail --silent --show-error --location "$url" --output "$destination"; then
+                test -s "$destination"
+                return 0
+              fi
+              if [ "$attempt" -eq 30 ]; then
+                echo "JitPack did not serve $url after 30 attempts." >&2
+                return 1
+              fi
+              sleep 30
+            done
+          }
+
+          download_with_retry "$POM_URL" "$RUNNER_TEMP/lynox-engine.pom"
+          download_with_retry "$AAR_URL" "$RUNNER_TEMP/lynox-engine-android.aar"
+          file "$RUNNER_TEMP/lynox-engine-android.aar"
+          ls -lh "$RUNNER_TEMP/lynox-engine.pom" "$RUNNER_TEMP/lynox-engine-android.aar"
