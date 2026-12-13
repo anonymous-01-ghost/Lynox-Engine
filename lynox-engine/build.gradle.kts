@@ -13,7 +13,7 @@ version = rootProject.version
 kotlin {
     android {
         namespace = "dev.lynox.engine"
-        compileSdk = 36
+        compileSdk = 37
         minSdk = 23
     }
 
