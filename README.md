@@ -11,7 +11,7 @@ Lynox Engine contains its own YouTube extraction implementation. LynoxMusic cons
 ## Architecture
 
 - **Core API:** provider-neutral models, typed results, request validation, and in-memory caching.
-- **YouTube integration:** engine-owned search and metadata providers, player-response parsing, player-script transforms, and audio stream resolution.
+- **YouTube integration:** engine-owned paginated search and metadata providers, player-response parsing, player-script transforms, and audio stream resolution.
 - **Android adapter:** `AndroidYouTubeMediaResolver` supplies the Android JavaScript runtime and HTTP transport required by the YouTube resolver.
 - **Media resolution:** normalized media/rendition models and stream selection. Resolved stream URLs are not cached as durable media identifiers.
 - **Other platforms:** iOS and JVM targets provide the multiplatform library/framework builds and generic resolver/networking contracts. A ready-to-use YouTube player-script runtime and end-to-end YouTube playback integration for iOS and desktop are not yet delivered.

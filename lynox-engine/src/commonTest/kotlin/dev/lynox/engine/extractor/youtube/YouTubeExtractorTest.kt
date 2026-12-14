@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class YouTubeExtractorTest {
@@ -706,6 +707,132 @@ class YouTubeExtractorTest {
         assertEquals("Rick Astley", result.value.items[0].channelTitle)
         assertEquals(213L, result.value.items[0].durationSeconds)
         assertEquals("https://img.example/high.jpg", result.value.items[0].thumbnailUrl)
+    }
+
+    @Test
+    fun testYouTubeSearchProviderFollowsContinuationPages() = runTest {
+        val initialHtml = """
+            <html><script>
+            var ytInitialData = {
+              "contents": {
+                "twoColumnSearchResultsRenderer": {
+                  "primaryContents": {
+                    "sectionListRenderer": {
+                      "contents": [
+                        {"itemSectionRenderer": {"contents": [
+                          {"videoRenderer": {
+                            "videoId": "aaaaaaaaaaa",
+                            "title": {"runs": [{"text": "First"}]},
+                            "ownerText": {"runs": [{"text": "Channel A"}]}
+                          }}
+                        ]}},
+                        {"videoRenderer": {
+                          "videoId": "bbbbbbbbbbb",
+                          "title": {"runs": [{"text": "Second"}]},
+                          "ownerText": {"runs": [{"text": "Channel B"}]}
+                        }},
+                        {"continuationItemRenderer": {"continuationEndpoint": {
+                          "continuationCommand": {"token": "initial-continuation"}
+                        }}}
+                      ]
+                    }
+                  }
+                }
+              }
+            };
+            var config = {
+              "INNERTUBE_API_KEY": "test-key",
+              "INNERTUBE_CLIENT_VERSION": "2.test"
+            };
+            </script></html>
+        """.trimIndent()
+        val secondPage = """
+            {
+              "onResponseReceivedCommands": [{
+                "appendContinuationItemsAction": {
+                  "continuationItems": [
+                    {"videoRenderer": {
+                      "videoId": "ccccccccccc",
+                      "title": {"runs": [{"text": "Third"}]},
+                      "ownerText": {"runs": [{"text": "Channel C"}]}
+                    }},
+                    {"continuationItemRenderer": {"continuationEndpoint": {
+                      "continuationCommand": {"token": "second-continuation"}
+                    }}}
+                  ]
+                }
+              }]
+            }
+        """.trimIndent()
+        val thirdPage = """
+            {
+              "onResponseReceivedCommands": [{
+                "appendContinuationItemsAction": {
+                  "continuationItems": [
+                    {"videoRenderer": {
+                      "videoId": "ddddddddddd",
+                      "title": {"runs": [{"text": "Fourth"}]},
+                      "ownerText": {"runs": [{"text": "Channel D"}]}
+                    }}
+                  ]
+                }
+              }]
+            }
+        """.trimIndent()
+        val requests = mutableListOf<ManifestHttpRequest>()
+        val mockClient = object : ManifestHttpClient {
+            override suspend fun get(request: ManifestHttpRequest): ManifestHttpResponse {
+                requests += request
+                if (request.method == "GET") {
+                    return ManifestHttpResponse(200, initialHtml, "text/html")
+                }
+                val body = request.body.orEmpty()
+                return ManifestHttpResponse(
+                    200,
+                    if (body.contains("\"second-continuation\"")) thirdPage else secondPage,
+                    "application/json"
+                )
+            }
+        }
+
+        val searchProvider = YouTubeSearchProvider(mockClient)
+        val first = searchProvider.search(SearchRequest(query = "rick astley", pageSize = 20))
+        assertTrue(first is EngineResult.Success)
+        assertEquals(2, first.value.items.size)
+        assertEquals("First", first.value.items[0].title)
+        val firstToken = assertNotNull(first.value.nextPageToken)
+        assertEquals("GET", requests[0].method)
+        assertEquals("https://www.youtube.com/results?search_query=rick+astley", requests[0].url)
+
+        val second = searchProvider.search(
+            SearchRequest(query = "rick astley", pageToken = firstToken, pageSize = 20)
+        )
+        assertTrue(second is EngineResult.Success)
+        assertEquals(1, second.value.items.size)
+        assertEquals("Third", second.value.items[0].title)
+        val secondToken = assertNotNull(second.value.nextPageToken)
+        assertEquals("POST", requests[1].method)
+        assertEquals(
+            "https://www.youtube.com/youtubei/v1/search?prettyPrint=false&key=test-key",
+            requests[1].url
+        )
+        assertEquals("1", requests[1].headers["X-Youtube-Client-Name"])
+        assertEquals("2.test", requests[1].headers["X-Youtube-Client-Version"])
+        assertEquals("application/json", requests[1].headers["Content-Type"])
+        val continuationBody = assertNotNull(requests[1].body)
+        assertTrue(continuationBody.contains("\"continuation\":\"initial-continuation\""))
+        assertTrue(continuationBody.contains("\"clientName\":\"WEB\""))
+        assertTrue(continuationBody.contains("\"clientVersion\":\"2.test\""))
+
+        val third = searchProvider.search(
+            SearchRequest(query = "rick astley", pageToken = secondToken, pageSize = 20)
+        )
+        assertTrue(third is EngineResult.Success)
+        assertEquals(1, third.value.items.size)
+        assertEquals("Fourth", third.value.items[0].title)
+        assertNull(third.value.nextPageToken)
+        assertEquals(3, requests.size)
+        assertTrue(requests[2].body.orEmpty().contains("\"continuation\":\"second-continuation\""))
     }
 
 

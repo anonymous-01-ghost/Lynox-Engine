@@ -57,6 +57,8 @@ MediaStreamSelector selects one rendition from metadata already returned by a re
 
 SearchProvider, MetadataProvider and CatalogProvider provide provider-neutral extension points and normalized results. YouTube search and metadata implementations are included in the engine. Catalog contracts do not imply that every source supports channel or playlist enumeration.
 
+`YouTubeSearchProvider` follows the provider's continuation pages and returns `nextPageToken`. Pass that token back unchanged through `SearchRequest.pageToken` to request the next page.
+
 ## Results and errors
 
 Operations use EngineResult.Success or EngineResult.Failure. Expected operational errors are represented by EngineError.
